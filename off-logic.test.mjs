@@ -408,6 +408,51 @@ ok('rows are sorted by date', Object.values(D.h).every((rows) => rows.every((r, 
   ok('ics: never marks you busy, and stamped', ev.every((e) => e.TRANSP === 'TRANSPARENT' && e.DTSTAMP === '20261123T120000Z'));
   eq('ics: calendar name', [L.icsName(w, ['CC']), L.icsName(w, ['CC', 'UA'])], ['Charlie public holidays', 'Public holidays: Charlie and Ukraine']);
   eq('ics: file names', [L.icsFile(['JP']), L.icsFile(['JP', 'DE', 'US', 'GB', 'FR', 'IN'])], ['whos-off-JP.ics', 'whos-off-JP-DE-US-GB-and-2-more.ics']);
+  // The ten below were found on 2026-12-01 by extending the --equiv sweep over the .ics
+  // export, which it had never reached: every one of them is a mutant the sweep can SEE
+  // change the output and this suite did not kill. The cuts and the fold boundary were
+  // asserted only at values well inside them, so 4 -> 5, 3 -> 4 and 75 -> 76 all survived.
+  eq('ics: the file name cuts at exactly 4 countries, not 3 or 5',
+    [L.icsFile(['A', 'B', 'C']), L.icsFile(['A', 'B', 'C', 'D']), L.icsFile(['A', 'B', 'C', 'D', 'E'])],
+    ['whos-off-A-B-C.ics', 'whos-off-A-B-C-D.ics', 'whos-off-A-B-C-D-and-1-more.ics']);
+  eq('ics: five countries say "and 1 more", four say nothing',
+    [L.icsFile(['A', 'B', 'C', 'D']).includes('more'), L.icsFile(['A', 'B', 'C', 'D', 'E']).includes('and-1-more')],
+    [false, true]);
+  {
+    const many = { years: [2026], version: '1', work: {}, sub: {},
+      countries: Object.fromEntries('ABCDE'.split('').map((c) => [c, [`Name${c}`, [5, 6]]])),
+      h: Object.fromEntries('ABCDE'.split('').map((c) => [c, [['2026-05-01', 'D', null]]])) };
+    // icsName hands regionsLabel a cut of 3; at 4 the fourth name appears instead of a count
+    eq('ics: the calendar name lists 3 countries then counts the rest',
+      [L.icsName(many, ['A', 'B', 'C']), L.icsName(many, ['A', 'B', 'C', 'D'])],
+      [`Public holidays: ${L.regionsLabel(['NameA', 'NameB', 'NameC'], 3)}`,
+       `Public holidays: ${L.regionsLabel(['NameA', 'NameB', 'NameC', 'NameD'], 3)}`]);
+    ok('ics: ...and those two differ, so the 3 is load-bearing',
+      L.icsName(many, ['A', 'B', 'C', 'D']) !== L.icsName(many, ['A', 'B', 'C', 'D', 'E']).replace('NameE', 'NameD'));
+  }
+  // icsFold counts OCTETS and wraps at 75, the continuation space being the first of the
+  // next line's 75. Asserted at 74/75/76 so '> 75' cannot become '>= 75', and with a
+  // 2-byte character straddling the boundary so the byte count cannot become a char count.
+  eq('ics: fold at exactly 75 octets',
+    [74, 75, 76].map((n) => L.icsFold('x'.repeat(n)).split('\r\n').length), [1, 1, 2]);
+  eq('ics: the continuation space counts toward the next 75',
+    L.icsFold('x'.repeat(150)).split('\r\n').map((l) => new TextEncoder().encode(l).length), [75, 75, 2]);
+  ok('ics: a 2-byte character is 2 octets, not 1',
+    L.icsFold('x'.repeat(74) + '\u00e9').split('\r\n').length === 2
+    && L.icsFold('x'.repeat(73) + '\u00e9').split('\r\n').length === 1);
+  eq('ics: the first line starts at 0 octets, so 75 plain characters do not wrap',
+    L.icsFold('x'.repeat(75)), 'x'.repeat(75));
+  // uidHash: "stable across runs" holds for ANY hash, so the djb2 constants were unguarded.
+  // A changed hash silently renames every UID, and a re-import then DOUBLES the calendar
+  // instead of updating it -- the one thing the UID exists to prevent. Pin a real value.
+  {
+    const one = { years: [2026], version: '1', work: {}, sub: {},
+      countries: { ZZ: ['Zedland', [5, 6]] }, h: { ZZ: [['2026-05-01', 'Zed Day', null]] } };
+    const uid = L.toICS(one, ['ZZ'], '20260101T000000Z').split('\r\n').find((l) => l.startsWith('UID:'));
+    // 1errvia is djb2-xor('Zed Day') = 3069958978 in base 36, derived in Python rather than
+    // copied from this module's output, so the pin is a second source and not a tautology.
+    eq('ics: the UID is the djb2-xor of the holiday name, pinned', uid, 'UID:2026-05-01-ZZ-1errvia@whos-off');
+  }
   // The want is spelled with String.raw so the test cannot repeat the code's old mistake:
   // in a plain literal '\;' is ';', and the escape test had pinned the bug in place.
   eq('ics: escaping', L.icsText('a,b;c\\d\ne'), String.raw`a\,b\;c\\d\ne`);
