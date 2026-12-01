@@ -55,7 +55,7 @@ const fi = L.index(fake);
   eq('an empty day is empty', L.on(fake, fi, '2026-05-05').national, []);
 }
 eq('upcoming from a date, with distance', L.upcoming(fake, 'CC', '2026-05-02'),
-  [{ date: '2026-05-02', name: 'South Day', subs: ['South'], away: 0 }, { date: '2026-07-01', name: 'Charlie Day', subs: null, away: 60 }]);
+  [{ date: '2026-05-02', name: 'South Day', subs: ['South'], codes: ['S'], away: 0 }, { date: '2026-07-01', name: 'Charlie Day', subs: null, codes: null, away: 60 }]);
 eq('next national skips regional ones', L.nextNational(fake, 'CC', '2026-04-01').date, '2026-07-01');
 eq('no next for a country with none', L.nextNational(fake, 'DD', '2026-01-01'), null);
 eq('search: code, prefix, word, substring', L.findCountries(fake, 'bb').map((c) => c.cc), ['BB']);
@@ -69,8 +69,8 @@ eq('upcoming stops at n', L.upcoming(fake, 'AA', '2026-01-01', 2).map((x) => x.n
 eq('search for nothing', L.findCountries(fake, '  '), []);
 eq('range', L.range(fake), { first: '2026-01-01', last: '2026-12-31' });
 eq('state: today is not written', L.encodeState({ date: '2026-05-01', cc: null }, '2026-05-01'), '');
-eq('state round-trips', L.decodeState(L.encodeState({ date: '2026-05-02', cc: 'CC' }, '2026-05-01'), fake, '2026-05-01'), { date: '2026-05-02', cc: 'CC', year: null, shared: null });
-eq('state: an unknown country and a bad date fall back', L.decodeState('?d=2026-02-30&c=ZZ', fake, '2026-05-01'), { date: '2026-05-01', cc: null, year: null, shared: null });
+eq('state round-trips', L.decodeState(L.encodeState({ date: '2026-05-02', cc: 'CC' }, '2026-05-01'), fake, '2026-05-01'), { date: '2026-05-02', cc: 'CC', year: null, shared: null, region: null });
+eq('state: an unknown country and a bad date fall back', L.decodeState('?d=2026-02-30&c=ZZ', fake, '2026-05-01'), { date: '2026-05-01', cc: null, year: null, shared: null, region: null });
 eq('state: a today outside the data clamps into it', L.decodeState('', fake, '2030-01-01').date, '2026-12-31');
 { // the country card's year: a second year of data, a date late in the first
   const two = { ...fake, years: [2026, 2027], h: { ...fake.h, AA: [...fake.h.AA, ['2027-01-01', 'New Year', null], ['2027-05-01', 'Labour Day', null]] } };
@@ -82,7 +82,7 @@ eq('state: a today outside the data clamps into it', L.decodeState('', fake, '20
   eq('state: the other year is written', L.encodeState({ date: '2026-11-12', cc: 'AA', year: '2027' }, '2026-11-12'), '?c=AA&y=2027');
   eq('state: the date\'s own year is not', L.encodeState({ date: '2026-11-12', cc: 'AA', year: '2026' }, '2026-11-12'), '?c=AA');
   eq('state: no year without a country', L.encodeState({ date: '2026-11-12', cc: null, year: '2027' }, '2026-11-12'), '');
-  eq('state: the year round-trips', L.decodeState('?c=AA&y=2027', two, '2026-03-01'), { date: '2026-03-01', cc: 'AA', year: '2027', shared: null });
+  eq('state: the year round-trips', L.decodeState('?c=AA&y=2027', two, '2026-03-01'), { date: '2026-03-01', cc: 'AA', year: '2027', shared: null, region: null });
   // AA has nothing nationwide left after 12 Nov 2026; BB is given a Christmas so it does
   const late = { ...two, h: { ...two.h, BB: [...(two.h.BB || []), ['2026-12-25', 'Christmas', null], ['2027-01-01', 'New Year', null]] } };
   eq('card year: a year with nothing nationwide left opens the next', L.cardYear(late, '2026-11-12', null, 'AA'), '2027');
@@ -408,7 +408,13 @@ ok('rows are sorted by date', Object.values(D.h).every((rows) => rows.every((r, 
   ok('ics: never marks you busy, and stamped', ev.every((e) => e.TRANSP === 'TRANSPARENT' && e.DTSTAMP === '20261123T120000Z'));
   eq('ics: calendar name', [L.icsName(w, ['CC']), L.icsName(w, ['CC', 'UA'])], ['Charlie public holidays', 'Public holidays: Charlie and Ukraine']);
   eq('ics: file names', [L.icsFile(['JP']), L.icsFile(['JP', 'DE', 'US', 'GB', 'FR', 'IN'])], ['whos-off-JP.ics', 'whos-off-JP-DE-US-GB-and-2-more.ics']);
-  eq('ics: escaping', L.icsText('a,b;c\\d\ne'), 'a\\,b\;c\\\\d\\ne');
+  // The want is spelled with String.raw so the test cannot repeat the code's old mistake:
+  // in a plain literal '\;' is ';', and the escape test had pinned the bug in place.
+  eq('ics: escaping', L.icsText('a,b;c\\d\ne'), String.raw`a\,b\;c\\d\ne`);
+  ok('ics: no raw ; or , in any SUMMARY, shipped data (Argentina joins names with "; ")',
+    (() => { const D = JSON.parse(readFileSync(fileURLToPath(new URL('./data/holidays.json', import.meta.url)), 'utf8'));
+      const bad = unfold(L.toICS(D, ['AR'], '20261123T000000Z')).split('\r\n').filter((l) => l.startsWith('SUMMARY:') && /(^|[^\\])(\\\\)*[;,]/.test(l.slice(8)));
+      return bad.length === 0 && D.h.AR.some((x) => !x[2] && x[1].includes(';')); })());
 
   // shipped data: Japan, every nationwide day of both years, and today's
   const D = JSON.parse(readFileSync(fileURLToPath(new URL('./data/holidays.json', import.meta.url)), 'utf8'));
@@ -420,6 +426,44 @@ ok('rows are sorted by date', Object.values(D.h).every((rows) => rows.every((r, 
   ok('ics: every country at once, no line over 75 octets', all.split('\r\n').every((l) => new TextEncoder().encode(l).length <= 75));
   const uids = events(all).map((e) => e.UID);
   eq('ics: every country at once, every UID unique', uids.length - new Set(uids).size, 0);
+}
+
+// --- one region of a country (added 2026-12-01: the card's region picker) -----------------
+{
+  eq('regions: by name, none for a country without', [L.regions(fake, 'CC'), L.regions(fake, 'AA')], [[['N', 'North'], ['S', 'South']], []]);
+  eq('regions: by name, not by code', L.regions({ sub: { QQ: { A: 'Zed', B: 'Ann', C: 'Mid' } } }, 'QQ').map(([c]) => c), ['B', 'C', 'A']);
+  eq('isRegion: own codes only, not inherited keys', ['N', 'X', null, 'toString', '__proto__'].map((r) => L.isRegion(fake, 'CC', r)), [true, false, false, false, false]);
+  eq('next with a region counts its own days', [L.nextNational(fake, 'CC', '2026-04-01', 'S').date, L.nextNational(fake, 'CC', '2026-05-02', 'S').date,
+    L.nextNational(fake, 'CC', '2026-05-02', 'N').date, L.nextNational(fake, 'CC', '2026-04-01').date], ['2026-05-01', '2026-05-02', '2026-07-01', '2026-07-01']);
+  eq('state: region round-trips, any case', [L.decodeState('?c=CC&r=S', fake, '2026-05-01').region, L.decodeState('?c=CC&r=s', fake, '2026-05-01').region,
+    L.decodeState(L.encodeState({ date: '2026-05-01', cc: 'CC', region: 'N' }, '2026-05-01'), fake, '2026-05-01').region], ['S', 'S', 'N']);
+  eq('state: a region needs its own country', ['?c=CC&r=X', '?r=S', '?c=AA&r=S'].map((q) => L.decodeState(q, fake, '2026-05-01').region), [null, null, null]);
+  eq('state: a region without a country is not written', L.encodeState({ date: '2026-05-01', cc: null, region: 'N' }, '2026-05-01'), '');
+  // 2026-05-01 is a Friday: in N it joins the weekend, nationwide it does not
+  const rw = { years: [2026], countries: { ZZ: ['Zulu', [5, 6]] }, sub: { ZZ: { N: 'North' } }, h: { ZZ: [['2026-05-01', 'North Day', ['N']]] }, work: {} };
+  eq('breaks with a region count its days', [L.breaks(rw, 'ZZ', '2026-01-01', 'N').map((x) => [x.start, x.end]), L.breaks(rw, 'ZZ', '2026-01-01')], [[['2026-05-01', '2026-05-03']], []]);
+
+  const lines = (t) => t.replace(/\r\n /g, '').split('\r\n');
+  const sum = (t) => lines(t).filter((l) => l.startsWith('SUMMARY:')).map((l) => l.slice(8));
+  const t = L.toICS(fake, ['CC'], '20261201T000000Z', 'u', { CC: 'S' });
+  eq('ics: a region brings its own days, named', sum(t), [String.raw`Charlie (South): Northern Day`, String.raw`Charlie (South): South Day`, 'Charlie: Charlie Day']);
+  ok('ics: a regional event says where, and not nationwide', lines(t).some((l) => l === String.raw`DESCRIPTION:Public holiday in Charlie\, in South (not nationwide). From Who's Off\, u (holidays library undefined).`), lines(t).filter((l) => l.startsWith('DESC')).join(' | '));
+  eq('ics: a region names the calendar and the file', [L.icsName(fake, ['CC'], { CC: 'S' }), L.icsFile(['CC', 'AA'], { CC: 'S' })], ['Charlie (South) public holidays', 'whos-off-CC-S-AA.ics']);
+  eq('ics: an unknown region is no region', sum(L.toICS(fake, ['CC'], '20261201T000000Z', 'u', { CC: 'X' })), ['Charlie: Charlie Day']);
+
+  // shipped data: real places
+  const D = JSON.parse(readFileSync(fileURLToPath(new URL('./data/holidays.json', import.meta.url)), 'utf8'));
+  ok('every subdivision is listed: North Dakota, with no day of its own', L.regions(D, 'US').some(([c, n]) => c === 'ND' && n === 'North Dakota') && !D.h.US.some((x) => x[2] && x[2].includes('ND')));
+  ok('California: 26-29 Nov 2026 is four days with no leave (Day After Thanksgiving)',
+    L.breaks(D, 'US', '2026-10-28', 'CA').some((x) => x.start === '2026-11-26' && x.end === '2026-11-29' && !x.leave)
+    && !L.breaks(D, 'US', '2026-10-28').some((x) => x.start === '2026-11-26' && !x.leave));
+  eq('California: next after 1 Mar 2026 is Cesar Chavez Day; nationwide it is Memorial Day',
+    [L.nextNational(D, 'US', '2026-03-01', 'CA').name, L.nextNational(D, 'US', '2026-03-01').name], ['Cesar Chavez Day', 'Memorial Day']);
+  ok('Augsburg keeps every Bavarian day, plus its Peace Festival on 8 Aug', D.h.DE.filter((x) => x[2] && x[2].includes('BY')).every((x) => x[2].includes('Augsburg'))
+    && L.nextNational(D, 'DE', '2026-07-01', 'Augsburg').date === '2026-08-08' && L.nextNational(D, 'DE', '2026-07-01', 'BY').date !== '2026-08-08');
+  eq('state: a city code decodes as written, a state in any case', [L.decodeState('?c=DE&r=Augsburg', D, '2026-12-01').region, L.decodeState('?c=DE&r=by', D, '2026-12-01').region], ['Augsburg', 'BY']);
+  const by = sum(L.toICS(D, ['DE'], '20261201T000000Z', 'u', { DE: 'BY' }));
+  eq('ics: Germany (Bayern) is nationwide plus Bavaria, both years', by.length, D.h.DE.filter((x) => !x[2] || x[2].includes('BY')).length);
 }
 
 console.log(`${fail ? 'FAIL' : 'ok'} off-logic: ${pass} passed, ${fail} failed`);

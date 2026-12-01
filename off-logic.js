@@ -111,27 +111,38 @@ export function on(data, idx, s) {
 
 export const nationalCount = (data, idx, s) => on(data, idx, s).national.length;
 
-// A country's holidays from `from` onward (national and regional), at most n.
+// A country's holidays from `from` onward (national and regional), at most n. `codes` is
+// the raw subdivision list beside `subs`' names, so a region can be matched by its code.
 export function upcoming(data, cc, from, n = Infinity) {
   const out = [];
   for (const [d, name, subs] of data.h[cc] || []) {
     if (d < from) continue;
-    out.push({ date: d, name, subs: subs ? subs.map((x) => subName(data, cc, x)) : null, away: daysBetween(from, d) });
+    out.push({ date: d, name, subs: subs ? subs.map((x) => subName(data, cc, x)) : null, codes: subs, away: daysBetween(from, d) });
     if (out.length >= n) break;
   }
   return out;
 }
-export const nextNational = (data, cc, from) => upcoming(data, cc, from).find((x) => !x.subs) || null;
+// --- one region of a country -------------------------------------------------------------
+// A region's calendar is the nationwide one plus every regional day whose list holds its
+// code. Each list was built from that subdivision's own calendar, so a city the library
+// files on its own (Augsburg) carries its region's days as well as its own.
+export const isRegion = (data, cc, r) => !!(r && data.sub[cc] && Object.hasOwn(data.sub[cc], r));
+export const inRegion = (subs, r) => !subs || (!!r && subs.includes(r));
+// The picker's choices, by name: [[code, name], ...]; empty for a country with none.
+export const regions = (data, cc) => Object.entries(data.sub[cc] || {}).sort((a, b) => a[1].localeCompare(b[1], 'en') || (a[0] < b[0] ? -1 : 1));
+// The next day off: nationwide, or — given a region — nationwide or in that region.
+export const nextNational = (data, cc, from, r = null) => upcoming(data, cc, from).find((x) => inRegion(x.codes, r)) || null;
 
 // Long weekends: every run of 3+ days off (weekend + nationwide holidays, minus make-up
 // working days) that contains a holiday, and every single working day that, taken off,
 // joins off days into 4+ in a row. Runs that touch either end of the data are dropped,
 // since the days past it are unknown. Items end on or after `from`, sorted by start.
-export function breaks(data, cc, from) {
+// Given a region r, that region's own holidays count as off days too.
+export function breaks(data, cc, from, r = null) {
   const c = data.countries[cc];
   if (!c) return [];
   const wk = c[1], work = new Set((data.work || {})[cc] || []);
-  const hol = new Set((data.h[cc] || []).filter((x) => !x[2]).map((x) => x[0]));
+  const hol = new Set((data.h[cc] || []).filter((x) => inRegion(x[2], r)).map((x) => x[0]));
   const { first, last } = range(data);
   const off = (s) => !work.has(s) && (wk.includes(weekday(s)) || hol.has(s));
   const n = daysBetween(first, last) + 1;
@@ -180,10 +191,11 @@ export const yearHolidays = (data, cc, year) => upcoming(data, cc, `${year}-01-0
 
 // With data, the year is written when it differs from the card's own default for that
 // country (cardYear with no ask); without, when it differs from the date's year.
-export function encodeState({ date, cc, year, shared }, today, data) {
+export function encodeState({ date, cc, year, shared, region }, today, data) {
   const p = new URLSearchParams();
   if (date && date !== today) p.set('d', date);
   if (cc) p.set('c', cc);
+  if (cc && region) p.set('r', region);
   // written only when it differs from the date's year, so plain links stay plain
   const dflt = data ? cardYear(data, date || today, null, cc) : (date || today).slice(0, 4);
   if (cc && year && String(year) !== dflt) p.set('y', String(year));
@@ -194,11 +206,13 @@ export function encodeState({ date, cc, year, shared }, today, data) {
 }
 export function decodeState(search, data, today) {
   const p = new URLSearchParams(search);
-  const d = p.get('d'), c = (p.get('c') || '').toUpperCase(), y = p.get('y');
+  const d = p.get('d'), c = (p.get('c') || '').toUpperCase(), y = p.get('y'), r = p.get('r');
   const date = d && inRange(data, d) ? d : clampDate(data, today);
   const cc = data.countries[c] ? c : null;
   const shared = parsePins(p.get('p'), data);
-  return { date, cc, year: cc && data.years.map(String).includes(y) && y !== cardYear(data, date, null, cc) ? y : null, shared: shared.length ? shared : null };
+  // a region's code is matched as written first (Augsburg), then upper-cased (by -> BY)
+  const region = !cc ? null : isRegion(data, cc, r) ? r : isRegion(data, cc, (r || '').toUpperCase()) ? r.toUpperCase() : null;
+  return { date, cc, year: cc && data.years.map(String).includes(y) && y !== cardYear(data, date, null, cc) ? y : null, shared: shared.length ? shared : null, region };
 }
 // The link that shows someone else your list: today, no country open, just ?p=.
 export const shareQuery = (pins) => (pins.length ? '?p=' + pins.join(',') : '');
@@ -264,10 +278,13 @@ export function clearDay(data, idx, pins, s) {
 
 // --- calendar export (.ics, RFC 5545) ----------------------------------------------------
 // Every nationwide holiday of the listed countries, through all shipped years, as all-day
-// events a calendar app can subscribe to by import. Regional ones are left out: a country
-// like the US would bury its 11 national days under 200 state ones. Events are TRANSPARENT,
+// events a calendar app can subscribe to by import. Regional ones are left out — a country
+// like the US would bury its 11 national days under 200 state ones — except those of the one
+// region a country's card has picked (`regionOf`). Events are TRANSPARENT,
 // so a holiday abroad never marks you busy. Countries with a NOTE are skipped. `stamp` is the DTSTAMP, 'YYYYMMDDTHHMMSSZ'.
-export const icsText = (s) => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+// TEXT escapes (RFC 5545 3.3.11). It was once '\;' — which JavaScript reads as a bare ';' —
+// so 152 names (Argentina joins two holidays with '; ') went out unescaped.
+export const icsText = (s) => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
 // Lines longer than 75 octets fold onto continuation lines that start with one space. Cut
 // on code points, never inside one: names here run to 127 bytes, some of them non-ASCII.
 export function icsFold(line) {
@@ -283,21 +300,24 @@ export function icsFold(line) {
 }
 // A UID that survives a rebuild, so importing the file again updates rather than doubles.
 const uidHash = (s) => { let x = 5381; for (const ch of s) x = ((x * 33) ^ ch.codePointAt(0)) >>> 0; return x.toString(36); };
-export const icsName = (data, ccs) => ccs.length === 1 ? `${countryName(data, ccs[0])} public holidays`
+// `regionOf` maps a country to one region whose own days ride along: { DE: 'BY' }.
+const placeName = (data, cc, regionOf) => isRegion(data, cc, regionOf[cc]) ? `${countryName(data, cc)} (${subName(data, cc, regionOf[cc])})` : countryName(data, cc);
+export const icsName = (data, ccs, regionOf = {}) => ccs.length === 1 ? `${placeName(data, ccs[0], regionOf)} public holidays`
   : `Public holidays: ${regionsLabel(ccs.map((cc) => countryName(data, cc)), 3)}`;
-export const icsFile = (ccs) => `whos-off-${ccs.slice(0, 4).join('-')}${ccs.length > 4 ? `-and-${ccs.length - 4}-more` : ''}.ics`;
-export function toICS(data, ccs, stamp, url = 'https://matmat202.github.io/whos-off/') {
+export const icsFile = (ccs, regionOf = {}) => `whos-off-${ccs.slice(0, 4).map((cc) => regionOf[cc] ? `${cc}-${String(regionOf[cc]).replace(/[^A-Za-z0-9]+/g, '')}` : cc).join('-')}${ccs.length > 4 ? `-and-${ccs.length - 4}-more` : ''}.ics`;
+export function toICS(data, ccs, stamp, url = 'https://matmat202.github.io/whos-off/', regionOf = {}) {
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//matmat202//Whos Off//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-    `X-WR-CALNAME:${icsText(icsName(data, ccs))}`];
+    `X-WR-CALNAME:${icsText(icsName(data, ccs, regionOf))}`];
   for (const cc of ccs) {
     if (NOTES[cc]) continue; // Ukraine: its holidays are suspended, so a list of them would mislead
-    const name = countryName(data, cc);
+    const name = countryName(data, cc), r = isRegion(data, cc, regionOf[cc]) ? regionOf[cc] : null;
     for (const [d, hol, subs] of data.h[cc] || []) {
-      if (subs) continue;
+      if (!inRegion(subs, r)) continue;
+      const where = subs ? `in ${name}, in ${subName(data, cc, r)} (not nationwide)` : `in ${name}, nationwide`;
       L.push('BEGIN:VEVENT', `UID:${d}-${cc}-${uidHash(hol)}@whos-off`, `DTSTAMP:${stamp}`,
         `DTSTART;VALUE=DATE:${d.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${addDays(d, 1).replace(/-/g, '')}`,
-        `SUMMARY:${icsText(`${name}: ${hol}`)}`,
-        `DESCRIPTION:${icsText(`Public holiday in ${name}, nationwide.${/estimated/.test(hol) ? ' Estimated: it depends on a moon sighting and can move by a day.' : ''} From Who's Off, ${url} (holidays library ${data.version}).`)}`,
+        `SUMMARY:${icsText(`${subs ? placeName(data, cc, regionOf) : name}: ${hol}`)}`,
+        `DESCRIPTION:${icsText(`Public holiday ${where}.${/estimated/.test(hol) ? ' Estimated: it depends on a moon sighting and can move by a day.' : ''} From Who's Off, ${url} (holidays library ${data.version}).`)}`,
         'TRANSP:TRANSPARENT', 'END:VEVENT');
     }
   }

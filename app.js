@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 let D = null, IDX = null, TODAY = L.localToday();
-const S = { date: TODAY, cc: null, year: null, showReg: false, shared: null };
+const S = { date: TODAY, cc: null, year: null, showReg: false, shared: null, region: null };
 let optIdx = -1, opts = [];
 // Your countries live in this browser only, like everything else here.
 const PINS_KEY = 'whos-off.pins';
@@ -19,6 +19,8 @@ function setState(patch, push = true) {
   // a new country, or a date in another year, goes back to the date's year
   const moved = 'cc' in patch || ('date' in patch && patch.date.slice(0, 4) !== S.date.slice(0, 4));
   if (moved && !('year' in patch)) patch = { ...patch, year: null };
+  // a region belongs to its country
+  if ('cc' in patch && patch.cc !== S.cc && !('region' in patch)) patch = { ...patch, region: null };
   Object.assign(S, patch);
   S.date = L.clampDate(D, S.date);
   const q = L.encodeState(S, TODAY, D);
@@ -109,18 +111,19 @@ function drawClear(list) {
 }
 
 // A calendar file of the countries' nationwide holidays, made here and saved, never sent.
-function saveICS(ccs) {
+function saveICS(ccs, regionOf = {}) {
   const p = (x) => String(x).padStart(2, '0'), n = new Date();
   const stamp = `${n.getUTCFullYear()}${p(n.getUTCMonth() + 1)}${p(n.getUTCDate())}T${p(n.getUTCHours())}${p(n.getUTCMinutes())}${p(n.getUTCSeconds())}Z`;
-  const url = URL.createObjectURL(new Blob([L.toICS(D, ccs, stamp, location.origin + location.pathname)], { type: 'text/calendar' }));
-  const a = h('a'); a.href = url; a.download = L.icsFile(ccs);
+  const url = URL.createObjectURL(new Blob([L.toICS(D, ccs, stamp, location.origin + location.pathname, regionOf)], { type: 'text/calendar' }));
+  const a = h('a'); a.href = url; a.download = L.icsFile(ccs, regionOf);
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
-const calButton = (id, text, ccs) => {
+const calButton = (id, text, ccs, regionOf = {}) => {
   const b = h('button', null, text); b.type = 'button'; b.id = id;
-  b.title = `Every nationwide public holiday through ${D.years[D.years.length - 1]}, as a file your calendar app imports`;
-  b.addEventListener('click', () => saveICS(ccs));
+  const rg = Object.entries(regionOf).map(([cc, r]) => L.subName(D, cc, r));
+  b.title = `Every nationwide public holiday${rg.length ? ` and every one in ${L.regionsLabel(rg)}` : ''} through ${D.years[D.years.length - 1]}, as a file your calendar app imports`;
+  b.addEventListener('click', () => saveICS(ccs, regionOf));
   return b;
 };
 
@@ -188,6 +191,9 @@ function drawCountry() {
   const cc = S.cc, year = L.cardYear(D, S.date, S.year, S.cc);
   const all = L.yearHolidays(D, cc, year);
   const regN = all.filter((x) => x.subs).length;
+  // one region picked: its own days join the nationwide ones everywhere on the card
+  const rg = L.isRegion(D, cc, S.region) ? S.region : null, rgName = rg && L.subName(D, cc, rg);
+  const mineN = rg ? all.filter((x) => x.subs && x.codes.includes(rg)).length : 0;
   const close = h('button', 'x', 'close'); close.type = 'button';
   close.addEventListener('click', () => { setState({ cc: null }); $('cq').value = ''; });
   const pinned = PINS.includes(cc);
@@ -196,7 +202,7 @@ function drawCountry() {
   pin.title = pinned ? 'Remove from your countries' : 'Keep at the top of the page, in this browser';
   pin.addEventListener('click', () => { PINS = L.togglePin(PINS, cc); savePins(); render(); });
   const head = h('h2'); head.append(h('span', null, L.flag(cc)), `${L.countryName(D, cc)} in ${year}`, pin);
-  if (!L.NOTES[cc]) head.append(calButton('cal', '📅 Calendar', [cc]));
+  if (!L.NOTES[cc]) head.append(calButton('cal', '📅 Calendar', [cc], rg ? { [cc]: rg } : {}));
   head.append(close);
   const yrs = h('div', 'yrs'); yrs.setAttribute('role', 'group'); yrs.setAttribute('aria-label', 'Year');
   for (const y of D.years.map(String)) {
@@ -205,19 +211,28 @@ function drawCountry() {
     yrs.append(b);
   }
   const parts = [head, yrs];
-  const nx = L.nextNational(D, cc, S.date);
+  const choices = L.regions(D, cc);
+  if (choices.length && !L.NOTES[cc]) {
+    const lab = h('label', 'region'), sel = h('select'); sel.id = 'region';
+    sel.append(new Option('Nationwide only', ''), ...choices.map(([code, name]) => new Option(name, code)));
+    sel.value = rg || '';
+    sel.addEventListener('change', () => setState({ region: sel.value || null }));
+    lab.append('Your region ', sel);
+    parts.push(lab);
+  }
+  const nx = L.nextNational(D, cc, S.date, rg);
   const p = h('p', 'next');
   if (L.NOTES[cc]) p.textContent = L.NOTES[cc];
   else if (nx) {
     const rel = S.date === TODAY ? L.inWords(nx.away) : nx.away === 0 ? 'that day' : `${nx.away} days after ${L.fmtDate(S.date)}`;
-    p.append('Next nationwide: ', h('b', null, nx.name), `, ${L.fmtDate(nx.date, true)} — ${rel}.`);
-  } else p.textContent = `No more nationwide public holidays listed through ${D.years[D.years.length - 1]}.`;
+    p.append(rg ? `Next in ${rgName}: ` : 'Next nationwide: ', h('b', null, nx.name), `, ${L.fmtDate(nx.date, true)} — ${rel}${nx.subs ? ' (regional)' : ''}.`);
+  } else p.textContent = `No more ${rg ? `public holidays in ${rgName}` : 'nationwide public holidays'} listed through ${D.years[D.years.length - 1]}.`;
   parts.push(p);
   const wk = D.countries[cc][1].map((d) => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d]).join('–');
-  parts.push(h('p', 'tag', `Weekend: ${wk}. ${all.length - regN} nationwide and ${regN} regional holidays in ${year}.`));
+  parts.push(h('p', 'tag', `Weekend: ${wk}. ${all.length - regN} nationwide and ${regN} regional holidays in ${year}${rg ? ` — ${mineN} of them in ${rgName}` : ''}.`));
   const mk = ((D.work || {})[cc] || []).filter((d) => d.startsWith(year));
   if (mk.length) parts.push(h('p', 'tag', `Make-up working ${mk.length === 1 ? 'day' : 'days'} (weekend days worked to bridge a holiday): ${mk.map((d) => L.fmtDate(d)).join(', ')}.`));
-  const br = L.breaks(D, cc, S.date).slice(0, 4);
+  const br = L.breaks(D, cc, S.date, rg).slice(0, 4);
   if (br.length && !L.NOTES[cc]) {
     const span = (x) => `${L.fmtDate(x.start)} – ${L.fmtDate(x.end)}${x.end.slice(0, 4) === year ? "" : " " + x.end.slice(0, 4)}`;
     const ul = h('ul', 'breaks');
@@ -228,21 +243,23 @@ function drawCountry() {
       ul.append(li);
     }
     parts.push(h('h3', null, `Next long weekends${S.date === TODAY ? '' : ` after ${L.fmtDate(S.date)}`}`), ul,
-      h('p', 'tag', 'Weekend plus nationwide holidays. "Take … off" means one day of leave joins them.'));
+      h('p', 'tag', `Weekend plus ${rg ? `holidays in ${rgName}` : 'nationwide holidays'}. "Take … off" means one day of leave joins them.`));
   }
-  if (regN) {
+  if (regN > mineN) {
     const lab = h('label', 'tag'); const cb = h('input'); cb.type = 'checkbox'; cb.checked = S.showReg; cb.id = 'showreg';
     cb.addEventListener('change', () => setState({ showReg: cb.checked }, false));
-    lab.append(cb, ' show regional holidays');
+    lab.append(cb, rg ? " show other regions' holidays" : ' show regional holidays');
     parts.push(lab);
   }
   const t = h('table'); const tb = h('tbody');
   for (const x of all) {
-    if (x.subs && !S.showReg) continue;
-    const tr = h('tr', x.subs ? 'reg' : '');
+    const own = !!(rg && x.subs && x.codes.includes(rg));
+    if (x.subs && !own && !S.showReg) continue;
+    const tr = h('tr', x.subs && !own ? 'reg' : '');
     if (x.date === S.date) tr.classList.add('sel');
     const nm = h('td', null, x.name);
-    if (x.subs) nm.append(h('div', 'tag', 'in ' + L.regionsLabel(x.subs, 4)));
+    if (own) nm.append(h('div', 'tag', `in ${rgName}, not nationwide`));
+    else if (x.subs) nm.append(h('div', 'tag', 'in ' + L.regionsLabel(x.subs, 4)));
     const ad = L.daysBetween(TODAY, x.date);
     tr.append(h('td', 'd', L.fmtDate(x.date)), nm, h('td', 'a', ad < 0 ? 'past' : L.inWords(ad)));
     tr.style.opacity = ad < 0 ? '.75' : '';

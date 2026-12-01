@@ -5,7 +5,9 @@
 Which countries have a public holiday on a given day — today, or any day in 2026 and
 2027 — split into nationwide and regional (held only in some states or provinces), with
 the countries whose weekend falls on that day when it isn't Saturday or Sunday. Pick a
-country to see its whole year and how long until its next public holiday.
+country to see its whole year and how long until its next public holiday; pick its
+region (a US state, a German Land, Augsburg, Barcelona) and the next day off, the long
+weekends and the calendar file count that region's own holidays too (`?c=DE&r=BY`).
 
 For scheduling across borders: before you book the call with the Munich office, check
 whether it's a Bavarian holiday.
