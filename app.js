@@ -19,8 +19,8 @@ function setState(patch, push = true) {
   // a new country, or a date in another year, goes back to the date's year
   const moved = 'cc' in patch || ('date' in patch && patch.date.slice(0, 4) !== S.date.slice(0, 4));
   if (moved && !('year' in patch)) patch = { ...patch, year: null };
-  // a region belongs to its country
-  if ('cc' in patch && patch.cc !== S.cc && !('region' in patch)) patch = { ...patch, region: null };
+  // a region belongs to its country; a pinned country opens in its pinned region
+  if ('cc' in patch && patch.cc !== S.cc && !('region' in patch)) patch = { ...patch, region: patch.cc ? L.pinOf(L.findPin(PINS, patch.cc) || '')[1] : null };
   Object.assign(S, patch);
   S.date = L.clampDate(D, S.date);
   const q = L.encodeState(S, TODAY, D);
@@ -73,21 +73,25 @@ function drawMine() {
   if (!list.length) { box.hidden = true; return; }
   box.hidden = false;
   box.classList.toggle('shared', !!S.shared);
-  const days = list.map((cc) => L.dayFor(D, IDX, cc, S.date));
+  const days = list.map((p) => L.dayFor(D, IDX, p, S.date));
   const offN = days.filter((x) => x.kind === 'holiday' || x.kind === 'weekend').length;
   $('minehead').textContent = `${S.shared ? 'Shared list' : 'Your countries'} · ${L.fmtDate(S.date)} · ${offN ? `${offN} of ${list.length} off` : 'all working'}`;
   drawMineActions();
   drawClear(list);
-  $('minelist').replaceChildren(...days.map((x) => {
+  $('minelist').replaceChildren(...days.map((x, k) => {
     const li = h('li'), b = h('button'); b.type = 'button';
     const [cls, label] = STATUS[x.kind];
-    b.append(h('span', 'f', L.flag(x.cc)), h('span', 'c', L.countryName(D, x.cc)), h('span', 's ' + cls, label));
-    let detail = x.kind === 'holiday' ? x.name : x.kind === 'regional' ? L.regionalLine(x) : '';
+    // a pin with a region names it: "Germany · Bayern"
+    const r = L.pinOf(list[k])[1], rName = L.isRegion(D, x.cc, r) ? L.subName(D, x.cc, r) : null;
+    const c = h('span', 'c', L.countryName(D, x.cc));
+    if (rName) c.append(h('span', 'rg', ` · ${rName}`));
+    b.append(h('span', 'f', L.flag(x.cc)), c, h('span', 's ' + cls, label));
+    let detail = x.kind === 'holiday' ? x.name + (x.local ? ` (${rName})` : '') : x.kind === 'regional' ? L.regionalLine(x) : '';
     const gap = x.next && L.daysBetween(S.date, x.next.date);
     const nx = x.next ? `next: ${x.next.name}, ${L.fmtDate(x.next.date)} (${S.date === TODAY ? L.inWords(gap) : `${gap} ${gap === 1 ? 'day' : 'days'} later`})` : '';
     if (L.NOTES[x.cc]) detail = L.NOTES[x.cc];
     b.append(h('span', 'nx', [detail, L.NOTES[x.cc] ? '' : nx].filter(Boolean).join(' · ')));
-    b.addEventListener('click', () => { $('cq').value = L.countryName(D, x.cc); setState({ cc: x.cc }); $('cv').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    b.addEventListener('click', () => { $('cq').value = L.countryName(D, x.cc); setState({ cc: x.cc, region: rName ? r : null }); $('cv').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
     li.append(b);
     return li;
   }));
@@ -135,7 +139,7 @@ function drawMineActions() {
     act.replaceChildren(h('span', 'tag', PINS.length ? 'Opened from a link — your own countries are kept.' : 'Opened from a link.'),
       btn('savelist', PINS.length ? 'Make these my countries' : 'Keep these as my countries', () => { PINS = [...S.shared]; savePins(); setState({ shared: null }); }),
       btn('droplist', PINS.length ? 'Back to mine' : 'Put away', () => setState({ shared: null })),
-      ...(S.shared.some((cc) => !L.NOTES[cc]) ? [calButton('calmine', '📅 Add to calendar', S.shared)] : []));
+      ...(S.shared.some((p) => !L.NOTES[L.pinCC(p)]) ? [calButton('calmine', '📅 Add to calendar', S.shared.map(L.pinCC), L.pinRegions(S.shared))] : []));
     return;
   }
   act.replaceChildren(btn('sharelist', 'Share this list', async () => {
@@ -144,7 +148,7 @@ function drawMineActions() {
     try { await navigator.clipboard.writeText(url); ok = true; } catch { /* no clipboard: show the link to copy by hand */ }
     msg.textContent = ok ? 'Link copied — whoever opens it sees these countries, without losing their own.' : 'Copy this link: ';
     if (!ok) { const a = h('a', null, url); a.href = url; msg.append(a); }
-  }), ...(PINS.some((cc) => !L.NOTES[cc]) ? [calButton('calmine', '📅 Add all to calendar', PINS)] : []));
+  }), ...(PINS.some((p) => !L.NOTES[L.pinCC(p)]) ? [calButton('calmine', '📅 Add all to calendar', PINS.map(L.pinCC), L.pinRegions(PINS))] : []));
 }
 
 function countryButton(cc, holiday, regions) {
@@ -196,11 +200,11 @@ function drawCountry() {
   const mineN = rg ? all.filter((x) => x.subs && x.codes.includes(rg)).length : 0;
   const close = h('button', 'x', 'close'); close.type = 'button';
   close.addEventListener('click', () => { setState({ cc: null }); $('cq').value = ''; });
-  const pinned = PINS.includes(cc);
+  const pinned = !!L.findPin(PINS, cc);
   const pin = h('button', 'pinb', pinned ? '★ Pinned' : '☆ Pin'); pin.type = 'button'; pin.id = 'pin';
   pin.setAttribute('aria-pressed', String(pinned));
-  pin.title = pinned ? 'Remove from your countries' : 'Keep at the top of the page, in this browser';
-  pin.addEventListener('click', () => { PINS = L.togglePin(PINS, cc); savePins(); render(); });
+  pin.title = pinned ? 'Remove from your countries' : `Keep at the top of the page${rg ? `, with ${rgName}` : ''}, in this browser`;
+  pin.addEventListener('click', () => { PINS = L.togglePin(PINS, cc, rg); savePins(); render(); });
   const head = h('h2'); head.append(h('span', null, L.flag(cc)), `${L.countryName(D, cc)} in ${year}`, pin);
   if (!L.NOTES[cc]) head.append(calButton('cal', '📅 Calendar', [cc], rg ? { [cc]: rg } : {}));
   head.append(close);
@@ -216,7 +220,8 @@ function drawCountry() {
     const lab = h('label', 'region'), sel = h('select'); sel.id = 'region';
     sel.append(new Option('Nationwide only', ''), ...choices.map(([code, name]) => new Option(name, code)));
     sel.value = rg || '';
-    sel.addEventListener('change', () => setState({ region: sel.value || null }));
+    // the region of a pinned country is the one its row in your list counts
+    sel.addEventListener('change', () => { if (pinned) { PINS = L.setPinRegion(PINS, cc, sel.value || null); savePins(); } setState({ region: sel.value || null }); });
     lab.append('Your region ', sel);
     parts.push(lab);
   }

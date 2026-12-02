@@ -511,5 +511,38 @@ ok('rows are sorted by date', Object.values(D.h).every((rows) => rows.every((r, 
   eq('ics: Germany (Bayern) is nationwide plus Bavaria, both years', by.length, D.h.DE.filter((x) => !x[2] || x[2].includes('BY')).length);
 }
 
+// --- a pin carries its region (added 2026-12-02): 'DE:BY' counts Bavaria in the list -----
+{
+  eq('pins: a region rides along, any case; a region the country lacks is dropped, the country kept',
+    [L.parsePins('cc:s,AA:N,ZZ:N', fake), L.parsePins('["CC:N"]', fake), L.parsePins('CC:X', fake), L.parsePins('CC: s ', fake)], [['CC:S', 'AA'], ['CC:N'], ['CC'], ['CC:S']]);
+  eq('pins: one pin per country, the first kept', L.parsePins('CC:S,CC,CC:N', fake), ['CC:S']);
+  eq('pins: toggle removes a region pin by country, adds with the region',
+    [L.togglePin(['AA', 'CC:S'], 'CC'), L.togglePin(['AA'], 'CC', 'S'), L.togglePin(['AA'], 'CC')], [['AA'], ['AA', 'CC:S'], ['AA', 'CC']]);
+  eq('pins: the picker moves a pinned region, leaves the rest',
+    [L.setPinRegion(['AA', 'CC:S'], 'CC', 'N'), L.setPinRegion(['AA', 'CC:S'], 'CC', null), L.setPinRegion(['AA'], 'CC', 'N')], [['AA', 'CC:N'], ['AA', 'CC'], ['AA']]);
+  eq('pins: findPin and pinRegions', [L.findPin(['AA', 'CC:S'], 'CC'), L.findPin(['AA'], 'CC'), L.pinRegions(['AA', 'CC:S'])], ['CC:S', null, { CC: 'S' }]);
+  const d = (p, s) => { const x = L.dayFor(fake, fi, p, s); return [x.kind, x.name || null, !!x.local]; };
+  eq('pins: the region\'s own day is a day off; nationwide it is regional',
+    [d('CC:S', '2026-05-01'), d('CC', '2026-05-01')], [['holiday', 'Northern Day', true], ['regional', 'Northern Day', false]]);
+  eq('pins: the region\'s own day beats the weekend; another region\'s does not', [d('CC:S', '2026-05-02'), d('CC:N', '2026-05-02')], [['holiday', 'South Day', true], ['weekend', null, false]]);
+  eq('pins: a nationwide day is not local', d('CC:S', '2026-07-01'), ['holiday', 'Charlie Day', false]);
+  eq('pins: next counts the region', [L.dayFor(fake, fi, 'CC:S', '2026-04-30').next.date, L.dayFor(fake, fi, 'CC', '2026-04-30').next.date], ['2026-05-01', '2026-07-01']);
+  eq('pins: the strip counts a region pin off', [L.pinsOff(fake, fi, ['CC:S'], '2026-05-01'), L.pinsOff(fake, fi, ['CC'], '2026-05-01')], [1, 0]);
+  eq('pins: the clear day skips the region\'s day', [L.clearDay(fake, fi, ['CC:N'], '2026-05-01'), L.clearDay(fake, fi, ['CC'], '2026-05-01')], ['2026-05-04', '2026-05-01']);
+  const w = { years: [2026], countries: { RR: ['Romeo', [5, 6]] }, sub: { RR: { A: 'Ash', B: 'Birch', E: 'Elm' } }, h: { RR: [['2026-11-30', 'Twin Day', ['A', 'B']]] }, work: {} };
+  eq('part off: another region\'s day names the country, not the pin', L.partOff(w, L.index(w), ['RR:E'], '2026-11-30'), ['RR']);
+  eq('shared list: a region pin in the link, its colon plain and its space escaped',
+    [L.shareQuery(['CC:S', 'AA']), L.shareQuery(['AU:NSW Western']), L.encodeState({ date: '2026-05-01', shared: ['CC:S'] }, '2026-05-01')], ['?p=CC:S,AA', '?p=AU:NSW%20Western', '?p=CC:S']);
+  eq('shared list: a region pin round-trips through the link', L.decodeState(L.shareQuery(['CC:S', 'AA']), fake, '2026-05-01').shared, ['CC:S', 'AA']);
+
+  // shipped data: Bavaria
+  const D = JSON.parse(readFileSync(fileURLToPath(new URL('./data/holidays.json', import.meta.url)), 'utf8')), di = L.index(D);
+  const ep = L.dayFor(D, di, 'DE:BY', '2026-01-06');
+  eq('Bavaria pinned: Epiphany (Tue 6 Jan 2026) is off; Germany pinned, it is regional', [ep.kind, ep.name, ep.local, L.dayFor(D, di, 'DE', '2026-01-06').kind], ['holiday', 'Epiphany', true, 'regional']);
+  eq('Bavaria pinned: the call moves to Wed 7 Jan', [L.clearDay(D, di, ['DE:BY'], '2026-01-06'), L.clearDay(D, di, ['DE'], '2026-01-06')], ['2026-01-07', '2026-01-06']);
+  eq('an old pin list still reads', L.parsePins('["DE","US"]', D), ['DE', 'US']);
+  eq('a shared link with spaces in a region decodes', L.decodeState('?p=AU:NSW%20Western,US:ca', D, '2026-12-01').shared, ['AU:NSW Western', 'US:CA']);
+}
+
 console.log(`${fail ? 'FAIL' : 'ok'} off-logic: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

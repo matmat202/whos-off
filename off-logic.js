@@ -129,6 +129,9 @@ export function upcoming(data, cc, from, n = Infinity) {
 export const isRegion = (data, cc, r) => !!(r && data.sub[cc] && Object.hasOwn(data.sub[cc], r));
 export const inRegion = (subs, r) => !subs || (!!r && subs.includes(r));
 // The picker's choices, by name: [[code, name], ...]; empty for a country with none.
+// A region's code as the user wrote it, matched as written first (Augsburg), then
+// upper-cased (by -> BY); null for no country or no such region.
+export const matchRegion = (data, cc, r) => !cc ? null : isRegion(data, cc, r) ? r : isRegion(data, cc, (r || '').toUpperCase()) ? r.toUpperCase() : null;
 export const regions = (data, cc) => Object.entries(data.sub[cc] || {}).sort((a, b) => a[1].localeCompare(b[1], 'en') || (a[0] < b[0] ? -1 : 1));
 // The next day off: nationwide, or — given a region — nationwide or in that region.
 export const nextNational = (data, cc, from, r = null) => upcoming(data, cc, from).find((x) => inRegion(x.codes, r)) || null;
@@ -201,7 +204,7 @@ export function encodeState({ date, cc, year, shared, region }, today, data) {
   if (cc && year && String(year) !== dflt) p.set('y', String(year));
   // a shared list rides along in every link until it is saved or put away
   if (shared && shared.length) p.set('p', shared.join(','));
-  const q = p.toString().replace(/%2C/g, ',');
+  const q = p.toString().replace(/%2C/g, ',').replace(/%3A/g, ':');
   return q ? '?' + q : '';
 }
 export function decodeState(search, data, today) {
@@ -210,18 +213,26 @@ export function decodeState(search, data, today) {
   const date = d && inRange(data, d) ? d : clampDate(data, today);
   const cc = data.countries[c] ? c : null;
   const shared = parsePins(p.get('p'), data);
-  // a region's code is matched as written first (Augsburg), then upper-cased (by -> BY)
-  const region = !cc ? null : isRegion(data, cc, r) ? r : isRegion(data, cc, (r || '').toUpperCase()) ? r.toUpperCase() : null;
+  const region = matchRegion(data, cc, r);
   return { date, cc, year: cc && data.years.map(String).includes(y) && y !== cardYear(data, date, null, cc) ? y : null, shared: shared.length ? shared : null, region };
 }
 // The link that shows someone else your list: today, no country open, just ?p=.
-export const shareQuery = (pins) => (pins.length ? '?p=' + pins.join(',') : '');
+export const shareQuery = (pins) => (pins.length ? '?p=' + pins.map((x) => encodeURIComponent(x).replace(/%3A/g, ':')).join(',') : '');
 // A shared list that is the same as yours (same codes, same order) is just yours.
 export const sharedDiffers = (shared, pins) => !!shared && shared.join() !== pins.join();
 
 // --- your countries: a short list pinned in localStorage --------------------------------
+// A pin is a country, or a country and the one region that is yours: 'US' or 'DE:BY'. Pins
+// stored before regions ('DE') read as they always did. One pin per country.
+export const pinOf = (pin) => { const s = String(pin), i = s.indexOf(':'); return i < 0 ? [s, null] : [s.slice(0, i), s.slice(i + 1)]; };
+export const pinCC = (pin) => pinOf(pin)[0];
+export const makePin = (cc, r) => (r ? `${cc}:${r}` : cc);
+export const findPin = (pins, cc) => pins.find((x) => pinCC(x) === cc) || null;
+// { DE: 'BY' } for the pins that carry a region — the calendar file's `regionOf`.
+export const pinRegions = (pins) => Object.fromEntries(pins.map(pinOf).filter(([, r]) => r));
 // The stored value is the user's, so read it defensively: JSON array or "US,GB", unknown
-// codes dropped, duplicates dropped, order kept, at most MAX_PINS.
+// codes dropped, a region the country lacks dropped (the country kept), duplicates
+// dropped, order kept, at most MAX_PINS.
 export const MAX_PINS = 20;
 export function parsePins(raw, data) {
   let list = [];
@@ -229,21 +240,25 @@ export function parsePins(raw, data) {
   if (!Array.isArray(list)) return [];
   const out = [];
   for (const x of list) {
-    const cc = String(x).trim().toUpperCase();
-    if (data.countries[cc] && !out.includes(cc)) out.push(cc);
+    const [c, r] = pinOf(String(x).trim()), cc = c.trim().toUpperCase();
+    if (data.countries[cc] && !findPin(out, cc)) out.push(makePin(cc, matchRegion(data, cc, r && r.trim())));
     if (out.length >= MAX_PINS) break;
   }
   return out;
 }
-export const togglePin = (pins, cc) => (pins.includes(cc) ? pins.filter((x) => x !== cc) : [...pins, cc].slice(0, MAX_PINS));
+export const togglePin = (pins, cc, r = null) => (findPin(pins, cc) ? pins.filter((x) => pinCC(x) !== cc) : [...pins, makePin(cc, r)].slice(0, MAX_PINS));
+// A pinned country's region follows the card's picker; an unpinned country is left alone.
+export const setPinRegion = (pins, cc, r) => pins.map((x) => (pinCC(x) === cc ? makePin(cc, r) : x));
 
-// One country's day: a nationwide holiday beats the weekend, the weekend beats a regional
-// holiday (everyone is off anyway), and a make-up day is a working weekend day.
-export function dayFor(data, idx, cc, s) {
+// One pin's day: a nationwide holiday, or one in the pin's own region, beats the weekend;
+// the weekend beats another region's holiday (everyone is off anyway), and a make-up day
+// is a working weekend day. `local`: off only because of the pin's region.
+export function dayFor(data, idx, pin, s) {
+  const [cc, r] = pinOf(pin), rg = isRegion(data, cc, r) ? r : null;
   const rows = (idx.get(s) || []).filter((r) => r.cc === cc);
-  const nat = rows.filter((r) => !r.subs);
-  const next = nextNational(data, cc, addDays(s, 1));
-  if (nat.length) return { cc, kind: 'holiday', name: nat.map((r) => r.name).join(' · '), next };
+  const nat = rows.filter((r) => !r.subs), own = rows.filter((r) => r.subs && rg && r.subs.includes(rg));
+  const next = nextNational(data, cc, addDays(s, 1), rg);
+  if (nat.length || own.length) return { cc, kind: 'holiday', name: [...new Set([...nat, ...own].map((r) => r.name))].join(' · '), next, ...(nat.length ? {} : { local: true }) };
   const w = weekday(s), makeup = ((data.work || {})[cc] || []).includes(s);
   if (data.countries[cc][1].includes(w) && !makeup) return { cc, kind: 'weekend', next };
   if (makeup) return { cc, kind: 'makeup', next };
@@ -262,16 +277,16 @@ export function dayFor(data, idx, cc, s) {
   return { cc, kind: 'working', next };
 }
 // How many pinned countries have a nationwide holiday on s (the strip's marker).
-export const pinsOff = (data, idx, pins, s) => pins.filter((cc) => dayFor(data, idx, cc, s).kind === 'holiday').length;
+export const pinsOff = (data, idx, pins, s) => pins.filter((p) => dayFor(data, idx, p, s).kind === 'holiday').length;
 // Which of pins are off only in some regions on s: the clear day treats them as working,
 // so the line saying so must name them.
-export const partOff = (data, idx, pins, s) => pins.filter((cc) => dayFor(data, idx, cc, s).kind === 'regional');
+export const partOff = (data, idx, pins, s) => pins.filter((p) => dayFor(data, idx, p, s).kind === 'regional').map(pinCC);
 // The first day from s (inclusive) on which none of pins has a holiday or weekend — the
 // day for the call. Regional holidays and make-up days count as worked. null: none in range.
 export function clearDay(data, idx, pins, s) {
   const { last } = range(data);
   for (let d = s; d <= last; d = addDays(d, 1)) {
-    if (pins.every((cc) => { const k = dayFor(data, idx, cc, d).kind; return k !== 'holiday' && k !== 'weekend'; })) return d;
+    if (pins.every((p) => { const k = dayFor(data, idx, p, d).kind; return k !== 'holiday' && k !== 'weekend'; })) return d;
   }
   return null;
 }
