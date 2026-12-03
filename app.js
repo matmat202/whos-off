@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 let D = null, IDX = null, TODAY = L.localToday();
-const S = { date: TODAY, cc: null, year: null, showReg: false, shared: null, region: null };
+const S = { date: TODAY, cc: null, year: null, showReg: false, shared: null, region: null, showPast: false };
 let optIdx = -1, opts = [];
 // Your countries live in this browser only, like everything else here.
 const PINS_KEY = 'whos-off.pins';
@@ -19,6 +19,7 @@ function setState(patch, push = true) {
   // a new country, or a date in another year, goes back to the date's year
   const moved = 'cc' in patch || ('date' in patch && patch.date.slice(0, 4) !== S.date.slice(0, 4));
   if (moved && !('year' in patch)) patch = { ...patch, year: null };
+  if ('cc' in patch && patch.cc !== S.cc) patch = { ...patch, showPast: false };
   // a region belongs to its country; a pinned country opens in its pinned region
   if ('cc' in patch && patch.cc !== S.cc && !('region' in patch)) patch = { ...patch, region: patch.cc ? L.pinOf(L.findPin(PINS, patch.cc) || '')[1] : null };
   Object.assign(S, patch);
@@ -257,9 +258,20 @@ function drawCountry() {
     parts.push(lab);
   }
   const t = h('table'); const tb = h('tbody');
-  for (const x of all) {
+  const shown = all.filter((x) => !x.subs || S.showReg || (rg && x.codes.includes(rg)));
+  // In the date's own year, the days before it fold into one row: in December a card was
+  // twelve "past" rows above the one still to come. Three or more, or the row saves nothing.
+  const earlier = year === S.date.slice(0, 4) && !S.showPast ? shown.filter((x) => x.date < S.date) : [];
+  if (earlier.length >= 3) {
+    const tr = h('tr', 'earlier'), td = h('td'), b = h('button', 'more', `▸ ${earlier.length} earlier in ${year}`);
+    td.colSpan = 3; b.type = 'button'; b.id = 'earlier';
+    b.addEventListener('click', () => setState({ showPast: true }, false));
+    td.append(b); tr.append(td); tb.append(tr);
+  }
+  const hide = new Set(earlier.length >= 3 ? earlier : []);
+  for (const x of shown) {
+    if (hide.has(x)) continue;
     const own = !!(rg && x.subs && x.codes.includes(rg));
-    if (x.subs && !own && !S.showReg) continue;
     const tr = h('tr', x.subs && !own ? 'reg' : '');
     if (x.date === S.date) tr.classList.add('sel');
     const nm = h('td', null, x.name);
