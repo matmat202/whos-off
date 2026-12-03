@@ -559,5 +559,71 @@ ok('rows are sorted by date', Object.values(D.h).every((rows) => rows.every((r, 
   eq('a shared link with spaces in a region decodes', L.decodeState('?p=AU:NSW%20Western,US:ca', D, '2026-12-01').shared, ['AU:NSW Western', 'US:CA']);
 }
 
+// --- a region's own name for a nationwide day (2026-12-03) -------------------------------
+// The US is off nationwide on 16 Feb; California calls it Presidents' Day, and the library
+// files that as a California row. It was a second "holiday in California, not nationwide",
+// a second .ics event and a 'Washington's Birthday · Presidents' Day' pin. One day, one row.
+{
+  const w = {
+    years: [2026],
+    countries: { UU: ['Union', [5, 6]] },
+    sub: { UU: { CA: 'Calif', NY: 'York', VE: 'Venice' } },
+    h: { UU: [
+      ['2026-02-16', 'Founder Day', null], ['2026-02-16', 'Presidents Day', ['CA', 'NY']], ['2026-02-16', 'Founder Day; Mark Day', ['VE']],
+      ['2026-02-16', 'Founder Day', ['VE']],
+      ['2026-03-02', 'Calif Day', ['CA']],
+      ['2026-04-01', 'Spring Day', null], ['2026-04-01', 'Bank Day', null], ['2026-04-01', 'Bank Day', ['CA']], ['2026-04-01', 'Bank Day; Egg Day', ['NY']],
+    ] },
+  };
+  const wi = L.index(w), unfold = (t) => t.replace(/\r\n /g, '');
+  eq('aka: the nationwide names are cut from a joined one', L.localName && [L.localName('Founder Day; Mark Day', ['Founder Day']), L.localName('Presidents Day', ['Founder Day']), L.localName('Bank Day', ['Spring Day', 'Bank Day'])],
+    ['Mark Day', 'Presidents Day', '']);
+  const y = L.yearHolidays(w, 'UU', '2026');
+  eq('aka: a region\'s row on a nationwide date is no row of its own', y.map((x) => [x.date, x.name, x.codes]),
+    [['2026-02-16', 'Founder Day', null], ['2026-03-02', 'Calif Day', ['CA']], ['2026-04-01', 'Spring Day', null], ['2026-04-01', 'Bank Day', null]]);
+  eq('aka: it rides on the date\'s first nationwide row, with only what it adds', y[0].aka,
+    [{ name: 'Presidents Day', subs: ['Calif', 'York'], codes: ['CA', 'NY'] }, { name: 'Mark Day', subs: ['Venice'], codes: ['VE'] }]);
+  eq('aka: a second nationwide name on the date is cut too, nothing left is no aka, and it rides the FIRST row', [y[2].aka, y[3].aka],
+    [[{ name: 'Egg Day', subs: ['York'], codes: ['NY'] }], undefined]);
+  eq('aka: a later start still folds', L.upcoming(w, 'UU', '2026-02-16', 2).map((x) => x.name), ['Founder Day', 'Calif Day']);
+  eq('aka: the next day off in a region is the nationwide one', [L.nextNational(w, 'UU', '2026-02-01', 'CA').name, L.nextNational(w, 'UU', '2026-02-01', 'CA').subs], ['Founder Day', null]);
+  eq('aka: a pin in the region reads the nationwide name alone', [L.dayFor(w, wi, 'UU:CA', '2026-02-16'), L.dayFor(w, wi, 'UU:CA', '2026-03-02').name],
+    [{ cc: 'UU', kind: 'holiday', name: 'Founder Day', next: L.nextNational(w, 'UU', '2026-02-17', 'CA') }, 'Calif Day']);
+  const ev = (t) => unfold(t).split('BEGIN:VEVENT').slice(1).map((e) => [e.match(/DTSTART;VALUE=DATE:(\d+)/)[1], e.match(/SUMMARY:(.*)/)[1], e.match(/DESCRIPTION:(.*)/)[1]]);
+  const ca = ev(L.toICS(w, ['UU'], '20260101T000000Z', 'u', { UU: 'CA' }));
+  eq('aka: one event per nationwide day in a region\'s file', ca.map((e) => e[0] + ' ' + e[1]),
+    ['20260216 Union: Founder Day', '20260302 Union (Calif): Calif Day', '20260401 Union: Spring Day', '20260401 Union: Bank Day']);
+  ok('aka: the region\'s name goes in the nationwide event, once', ca[0][2].includes('nationwide. In Calif: Presidents Day. From') && !ca[2][2].includes(' In Calif') && !ca[3][2].includes(' In Calif'), JSON.stringify(ca.map((e) => e[2])));
+  const ny = ev(L.toICS(w, ['UU'], '20260101T000000Z', 'u', { UU: 'NY' })).filter((e) => e[0] === '20260401');
+  eq('aka: two nationwide events on the date, the local name on the first only', ny.map((e) => [e[1], / In York: Egg Day\. From/.test(e[2])]),
+    [['Union: Spring Day', true], ['Union: Bank Day', false]]);
+  const ve = ev(L.toICS(w, ['UU'], '20260101T000000Z', 'u', { UU: 'VE' }));
+  eq('aka: a joined name gives only the local part', [ve.length, /In Venice: Mark Day\. From/.test(ve[0][2])], [3, true]);
+  ok('aka: no region, no local name', !L.toICS(w, ['UU'], '20260101T000000Z', 'u').includes(' In '));
+}
+{
+  // The real thing: California's 16 Feb, Venice's 25 April, and no region's file in any
+  // country doubling a date the country is off nationwide.
+  const D = JSON.parse(readFileSync(fileURLToPath(new URL('./data/holidays.json', import.meta.url)), 'utf8')), di = L.index(D);
+  const us = L.yearHolidays(D, 'US', '2026');
+  eq('aka: California\'s own 2026 days are its own', us.filter((x) => x.subs && x.codes.includes('CA')).map((x) => x.date), ['2026-02-15', '2026-03-31', '2026-11-08', '2026-11-27']);
+  ok('aka: California calls 16 Feb Presidents\' Day', (us.find((x) => x.date === '2026-02-16').aka || []).some((a) => a.name === "Presidents' Day" && a.codes.includes('CA')));
+  eq('aka: a US:CA pin on 16 Feb', L.dayFor(D, di, 'US:CA', '2026-02-16').name, "Washington's Birthday");
+  let doubled = [];
+  for (const cc of Object.keys(D.sub)) {
+    const nat = new Map();
+    for (const [d, , s] of D.h[cc]) if (!s) nat.set(d, (nat.get(d) || 0) + 1);
+    // only a region with a row of its own on a nationwide date can double one (a full sweep
+    // of all 587 cost 6 s a run, times every plant)
+    const at = new Set(D.h[cc].filter(([d, , s]) => s && nat.has(d)).flatMap(([, , s]) => s));
+    for (const r of at) {
+      const n = new Map();
+      for (const m of L.toICS(D, [cc], '20260101T000000Z', 'u', { [cc]: r }).matchAll(/DTSTART;VALUE=DATE:(\d{4})(\d\d)(\d\d)/g)) { const d = `${m[1]}-${m[2]}-${m[3]}`; n.set(d, (n.get(d) || 0) + 1); }
+      for (const [d, k] of nat) if (n.get(d) !== k) doubled.push(`${cc}:${r} ${d} ${n.get(d)}/${k}`);
+    }
+  }
+  eq('aka: no region file has more or fewer events on a nationwide date than the country', doubled.slice(0, 5), []);
+}
+
 console.log(`${fail ? 'FAIL' : 'ok'} off-logic: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -111,13 +111,31 @@ export function on(data, idx, s) {
 
 export const nationalCount = (data, idx, s) => on(data, idx, s).national.length;
 
+// A region's row on a date the whole country is already off is not a second day off. It
+// is the region's own name for the same day (California's Presidents' Day is the federal
+// Washington's Birthday; 13 states name it 13 ways), or the nationwide name joined to a
+// local one ('Liberation Day; Saint Mark's Day' in Venice). What it adds is the name:
+// the nationwide names are cut out of it, and '' means it adds nothing.
+export const localName = (name, natNames) => String(name).split('; ').filter((p) => !natNames.includes(p)).join('; ');
+// The dates a country is off nationwide.
+const nationalDates = (rows) => new Set(rows.filter((x) => !x[2]).map((x) => x[0]));
+
 // A country's holidays from `from` onward (national and regional), at most n. `codes` is
 // the raw subdivision list beside `subs`' names, so a region can be matched by its code.
+// A regional row on a nationwide date rides on that date's first nationwide row as `aka`
+// ({name, subs, codes}: the region's own name for it) instead of standing as a row.
 export function upcoming(data, cc, from, n = Infinity) {
-  const out = [];
+  const out = [], nat = new Map();
   for (const [d, name, subs] of data.h[cc] || []) {
     if (d < from) continue;
+    if (subs && nat.has(d)) {
+      const t = nat.get(d), alias = localName(name, t.names);
+      if (alias) (t.row.aka ||= []).push({ name: alias, subs: subs.map((x) => subName(data, cc, x)), codes: subs });
+      continue;
+    }
+    if (!subs) { if (nat.has(d)) nat.get(d).names.push(name); else nat.set(d, { row: null, names: [name] }); }
     out.push({ date: d, name, subs: subs ? subs.map((x) => subName(data, cc, x)) : null, codes: subs, away: daysBetween(from, d) });
+    if (!subs && !nat.get(d).row) nat.get(d).row = out[out.length - 1];
     if (out.length >= n) break;
   }
   return out;
@@ -256,9 +274,10 @@ export const setPinRegion = (pins, cc, r) => pins.map((x) => (pinCC(x) === cc ? 
 export function dayFor(data, idx, pin, s) {
   const [cc, r] = pinOf(pin), rg = isRegion(data, cc, r) ? r : null;
   const rows = (idx.get(s) || []).filter((r) => r.cc === cc);
+  // the region's name for a nationwide day is the same day: the nationwide name leads alone
   const nat = rows.filter((r) => !r.subs), own = rows.filter((r) => r.subs && rg && r.subs.includes(rg));
   const next = nextNational(data, cc, addDays(s, 1), rg);
-  if (nat.length || own.length) return { cc, kind: 'holiday', name: [...new Set([...nat, ...own].map((r) => r.name))].join(' · '), next, ...(nat.length ? {} : { local: true }) };
+  if (nat.length || own.length) return { cc, kind: 'holiday', name: [...new Set((nat.length ? nat : own).map((r) => r.name))].join(' · '), next, ...(nat.length ? {} : { local: true }) };
   const w = weekday(s), makeup = ((data.work || {})[cc] || []).includes(s);
   if (data.countries[cc][1].includes(w) && !makeup) return { cc, kind: 'weekend', next };
   if (makeup) return { cc, kind: 'makeup', next };
@@ -326,13 +345,23 @@ export function toICS(data, ccs, stamp, url = 'https://matmat202.github.io/whos-
   for (const cc of ccs) {
     if (NOTES[cc]) continue; // Ukraine: its holidays are suspended, so a list of them would mislead
     const name = countryName(data, cc), r = isRegion(data, cc, regionOf[cc]) ? regionOf[cc] : null;
-    for (const [d, hol, subs] of data.h[cc] || []) {
-      if (!inRegion(subs, r)) continue;
-      const where = subs ? `in ${name}, in ${subName(data, cc, r)} (not nationwide)` : `in ${name}, nationwide`;
+    const rows = data.h[cc] || [], natOn = nationalDates(rows), aka = new Map();
+    // the region's own row on a nationwide date is one day, so one event: its name goes in
+    // the nationwide event's description (two events on 16 Feb was a California file's lot)
+    for (const [d, hol, subs] of rows) {
+      if (!subs || !natOn.has(d) || !inRegion(subs, r)) continue;
+      const alias = localName(hol, rows.filter((x) => x[0] === d && !x[2]).map((x) => x[1]));
+      if (alias) aka.set(d, alias);
+    }
+    for (const [d, hol, subs] of rows) {
+      if (!inRegion(subs, r) || (subs && natOn.has(d))) continue;
+      const known = !subs && aka.has(d) ? ` In ${subName(data, cc, r)}: ${aka.get(d)}.` : '';
+      if (known) aka.delete(d); // on the date's first nationwide event only
+      const where = (subs ? `in ${name}, in ${subName(data, cc, r)} (not nationwide)` : `in ${name}, nationwide`) + '.' + known;
       L.push('BEGIN:VEVENT', `UID:${d}-${cc}-${uidHash(hol)}@whos-off`, `DTSTAMP:${stamp}`,
         `DTSTART;VALUE=DATE:${d.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${addDays(d, 1).replace(/-/g, '')}`,
         `SUMMARY:${icsText(`${subs ? placeName(data, cc, regionOf) : name}: ${hol}`)}`,
-        `DESCRIPTION:${icsText(`Public holiday ${where}.${/estimated/.test(hol) ? ' Estimated: it depends on a moon sighting and can move by a day.' : ''} From Who's Off, ${url} (holidays library ${data.version}).`)}`,
+        `DESCRIPTION:${icsText(`Public holiday ${where}${/estimated/.test(hol) ? ' Estimated: it depends on a moon sighting and can move by a day.' : ''} From Who's Off, ${url} (holidays library ${data.version}).`)}`,
         'TRANSP:TRANSPARENT', 'END:VEVENT');
     }
   }

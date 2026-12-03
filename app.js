@@ -265,6 +265,9 @@ function drawCountry() {
     const nm = h('td', null, x.name);
     if (own) nm.append(h('div', 'tag', `in ${rgName}, not nationwide`));
     else if (x.subs) nm.append(h('div', 'tag', 'in ' + L.regionsLabel(x.subs, 4)));
+    // a region's own name for this nationwide day: yours, or with the toggle, every one
+    const aka = (x.aka || []).filter((a) => (rg ? a.codes.includes(rg) : S.showReg));
+    if (aka.length) nm.append(h('div', 'tag aka', aka.map((a) => rg ? `in ${rgName}: ${a.name}` : `${a.name} in ${L.regionsLabel(a.subs, 3)}`).join(' · ')));
     const ad = L.daysBetween(TODAY, x.date);
     tr.append(h('td', 'd', L.fmtDate(x.date)), nm, h('td', 'a', ad < 0 ? 'past' : L.inWords(ad)));
     tr.style.opacity = ad < 0 ? '.75' : '';
