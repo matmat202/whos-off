@@ -477,6 +477,21 @@ ok('rows are sorted by date', Object.values(D.h).every((rows) => rows.every((r, 
 {
   eq('regions: by name, none for a country without', [L.regions(fake, 'CC'), L.regions(fake, 'AA')], [[['N', 'North'], ['S', 'South']], []]);
   eq('regions: by name, not by code', L.regions({ sub: { QQ: { A: 'Zed', B: 'Ann', C: 'Mid' } } }, 'QQ').map(([c]) => c), ['B', 'C', 'A']);
+  // The comparator's TIEBREAK (2026-12-03). bin/mutwatch found five survivors on this one
+  // line, all reading "same" because the sweep never called `regions` at all. The tiebreak
+  // runs only when two regions share a NAME -- which the shipped data never does, so it has
+  // to be made. Sorting by `a[1]` (the name) instead of `a[0]` (the code) is then a no-op
+  // on every real country and a silent reordering here.
+  const sub = (o) => ({ sub: { XX: o } });
+  eq('regions: regions sharing a name fall back to the code',
+    L.regions(sub({ B: 'Same', A: 'Same', C: 'Same' }), 'XX'), [['A', 'Same'], ['B', 'Same'], ['C', 'Same']]);
+  eq('regions: a tie beside a name that does not tie',
+    L.regions(sub({ Z: 'Same', A: 'Same', M: 'Other' }), 'XX'), [['M', 'Other'], ['A', 'Same'], ['Z', 'Same']]);
+  // A pin's ':' at index 0 -- the one input that parts `i < 0` from `i <= 0` and from
+  // `i < 1`. parsePins never yields it (it checks the code against data.countries first),
+  // but pinOf is exported and reads whatever localStorage holds.
+  eq('pin: a leading colon is an empty country and a region', L.pinOf(':BY'), ['', 'BY']);
+  eq('pin: and a trailing colon is a country with an empty region', L.pinOf('US:'), ['US', '']);
   eq('isRegion: own codes only, not inherited keys', ['N', 'X', null, 'toString', '__proto__'].map((r) => L.isRegion(fake, 'CC', r)), [true, false, false, false, false]);
   eq('next with a region counts its own days', [L.nextNational(fake, 'CC', '2026-04-01', 'S').date, L.nextNational(fake, 'CC', '2026-05-02', 'S').date,
     L.nextNational(fake, 'CC', '2026-05-02', 'N').date, L.nextNational(fake, 'CC', '2026-04-01').date], ['2026-05-01', '2026-05-02', '2026-07-01', '2026-07-01']);
