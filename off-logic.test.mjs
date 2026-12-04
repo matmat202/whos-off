@@ -364,6 +364,8 @@ ok('rows are sorted by date', Object.values(D.h).every((rows) => rows.every((r, 
   eq('regional line: one other holiday is singular',
      L.regionalLine({ name: 'X', more: 1, subs: ['P'], regions: 1 }), 'X and 1 other holiday, in P');
   eq('regional line: cities only still give a count', L.regionalLine({ name: 'X', more: 0, subs: ['a', 'b', 'c', 'd'], regions: 0 }), 'X, in 4 regions');
+  eq('regional line: exactly three places are still listed, not counted',
+     L.regionalLine({ name: 'X', more: 0, subs: ['Ash', 'Birch', 'Cedar'], regions: 3 }), 'X, in Ash, Birch and Cedar');
   eq('part off: only the regional ones, in list order', L.partOff(w, wi, ['SS', 'RR'], '2026-12-01'), ['RR']);
   eq('part off: a weekend is not part off', L.partOff(w, wi, ['RR'], '2026-11-28'), []);
   eq('part off: the clear day is still the regional day', L.clearDay(w, wi, ['RR', 'SS'], '2026-11-27'), '2026-11-27');
@@ -601,6 +603,37 @@ ok('rows are sorted by date', Object.values(D.h).every((rows) => rows.every((r, 
   eq('aka: a joined name gives only the local part', [ve.length, /In Venice: Mark Day\. From/.test(ve[0][2])], [3, true]);
   ok('aka: no region, no local name', !L.toICS(w, ['UU'], '20260101T000000Z', 'u').includes(' In '));
 }
+
+// --- a nationwide joined name is the country's own, not a region's (2026-12-04) ---------
+// `!subs ||` is what keeps nationwide rows out of the aka loop. Without it a nationwide
+// holiday whose name joins two ("Labour Day; Mayday") has no OTHER nationwide name to be
+// cut against, so the whole name survives localName and is re-attributed to the chosen
+// region: "In Calif: Labour Day; Mayday" on a day Calif has no row of its own. The 16 Feb
+// fixture above cannot catch that -- its regional row writes the same date's aka last and
+// overwrites the bogus one -- so the separating case needs a nationwide date with no
+// regional row at all.
+{
+  const w = {
+    years: [2026],
+    countries: { UU: ['Union', [5, 6]] },
+    sub: { UU: { CA: 'Calif' } },
+    h: { UU: [
+      ['2026-02-16', 'Founder Day', null], ['2026-02-16', 'Presidents Day', ['CA']],
+      ['2026-05-01', 'Labour Day; Mayday', null],
+    ] },
+  };
+  const descOn = (regionOf, date) => L.toICS(w, ['UU'], '20260101T000000Z', 'u', regionOf)
+    .replace(/\r\n /g, '').split('BEGIN:VEVENT').slice(1)
+    .map((e) => [e.match(/DTSTART;VALUE=DATE:(\d+)/)[1], e.match(/DESCRIPTION:(.*)/)[1]])
+    .filter((e) => e[0] === date).map((e) => e[1]);
+  const may = descOn({ UU: 'CA' }, '20260501');
+  eq('aka: a nationwide joined name is not a region\'s local name', [may.length, / In /.test(may[0])], [1, false]);
+  eq('aka: a nationwide joined name is no aka with no region chosen either',
+     / In /.test(descOn({}, '20260501')[0]), false);
+  eq('aka: the genuine regional alias still rides the nationwide row',
+     / In Calif: Presidents Day\. /.test(descOn({ UU: 'CA' }, '20260216')[0]), true);
+}
+
 {
   // The real thing: California's 16 Feb, Venice's 25 April, and no region's file in any
   // country doubling a date the country is off nationwide.
