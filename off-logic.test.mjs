@@ -218,7 +218,19 @@ eq('pins: toggle adds at the end and removes', [L.togglePin(['AA'], 'CC'), L.tog
 
 // --- the shipped data, against the library ---------------------------------------------
 const here = fileURLToPath(new URL('.', import.meta.url));
-const D = JSON.parse(readFileSync(here + 'data/holidays.json', 'utf8'));
+const D = JSON.parse(readFileSync(process.env.DATA || here + 'data/holidays.json', 'utf8'));  // DATA: test/plant.sh feeds a broken copy
+// Every country with any holiday has nationwide ones in EVERY shipped year. holidays 0.107
+// had Sri Lanka's 2026 and nothing for 2027 (it lists a year only once it is gazetted), so
+// the page showed Sri Lanka as never off in 2027 and its 'next holiday' as none. A pin bump
+// that drops a year for some country must not ship silently.
+{
+  const gaps = [];
+  for (const [cc, rows] of Object.entries(D.h)) {
+    if (!rows.length) continue;  // KEEP_EMPTY (Ukraine): the page says why
+    for (const y of D.years) if (!rows.some(([d, , s]) => !s && d.startsWith(`${y}-`))) gaps.push(`${cc} ${y}`);
+  }
+  eq('shipped: every country has nationwide holidays in every shipped year', gaps, []);
+}
 // The search's tiers, written out again from its comment: exact code, name prefix, word
 // prefix, substring, then by name — checked for every two-letter query over the shipped
 // countries, so a tie between tiers shows wherever names happen to sort across it.
@@ -236,7 +248,7 @@ const D = JSON.parse(readFileSync(here + 'data/holidays.json', 'utf8'));
 }
 const idx = L.index(D);
 const natOn = (cc, d) => (L.on(D, idx, d).national.find((x) => x.cc === cc) || {}).name;
-// Each read from holidays 0.107 with country_holidays(cc, years=...).get(date):
+// Each read from holidays 0.110 (first pinned at 0.107; all held) with country_holidays(cc, years=...).get(date):
 eq('China, National Day', natOn('CN', '2026-10-01'), 'National Day');
 eq('China, the week runs on: a substituted day off', natOn('CN', '2026-10-07'), 'Day off (substituted from 10/10/2026)');
 eq('India, Republic Day', natOn('IN', '2026-01-26'), 'Republic Day');
@@ -244,7 +256,8 @@ eq('US, Thanksgiving', natOn('US', '2026-11-26'), 'Thanksgiving Day');
 eq('Japan 2027, Constitution Day', natOn('JP', '2027-05-03'), 'Constitution Day');
 eq('Saudi Arabia, National Day', natOn('SA', '2026-09-23'), 'National Day Holiday');
 eq('Germany, Unity Day', natOn('DE', '2026-10-03'), 'German Unity Day');
-eq('Christmas Day 2026 is national in 201 countries', L.on(D, idx, '2026-12-25').national.length, 201);
+// 200 since holidays 0.110: Comoros, rebuilt from its Decree 25-147/PR, keeps no Christmas
+eq('Christmas Day 2026 is national in 200 countries', L.on(D, idx, '2026-12-25').national.length, 200);
 {
   const tx = L.on(D, idx, '2026-03-02').regional.find((x) => x.cc === 'US' && /Texas/.test(x.name));
   ok('Texas Independence Day is regional, in Texas, not national', tx && /Texas Independence/.test(tx.name) && tx.subs.includes('Texas')
