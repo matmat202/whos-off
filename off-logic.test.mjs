@@ -282,6 +282,9 @@ ok('China works Sat 10 Oct and Sun 4 Jan 2026 (make-up days)', ['2026-10-10', '2
     ok(`China works ${d} in 2027 (make-up day)`, L.on(D, idx, d).working.includes('CN') && L.on(D, idx, d).makeup.includes('CN'));
   eq('China 2027 has exactly the five make-up days', D.work.CN.filter((d) => d.startsWith('2027')), ['2027-01-31', '2027-02-14', '2027-05-08', '2027-09-26', '2027-10-09']);
   ok('China 2027: the day after Golden Week is a working Friday', !natOn('CN', '2027-10-08'));
+  // Belarus, Council of Ministers resolution No. 499 (3 Oct 2026): Mon 10 May worked on Sat 8 May, so 9-11 May are off
+  ok('Belarus works Sat 8 May 2027 (make-up day)', L.on(D, idx, '2027-05-08').makeup.includes('BY'));
+  ok('Belarus is off Mon 10 May 2027, between Victory Day and Radunitsa', !!natOn('BY', '2027-05-10') && !!natOn('BY', '2027-05-11'));
 }
 ok('China is off on an ordinary Saturday',!L.on(D, idx, '2026-10-17').working.includes('CN'));
 ok('China is off on its National Day break, Sat 3 Oct', natOn('CN', '2026-10-03') && !L.on(D, idx, '2026-10-03').working.includes('CN'));
