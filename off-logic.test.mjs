@@ -270,7 +270,20 @@ ok('a Friday names Saudi Arabia and Iran as weekend', ['SA', 'IR'].every((c) => 
 ok('a Sunday names Saudi Arabia and Iran as working', ['SA', 'IR'].every((c) => L.on(D, idx, '2026-11-01').working.includes(c)));
 // make-up days, against the State Council's 2026 notice (国办发明电〔2025〕7号), not the library
 ok('China works Sat 10 Oct and Sun 4 Jan 2026 (make-up days)', ['2026-10-10', '2026-01-04'].every((d) => L.on(D, idx, d).working.includes('CN') && L.on(D, idx, d).makeup.includes('CN')));
-ok('China is off on an ordinary Saturday', !L.on(D, idx, '2026-10-17').working.includes('CN'));
+// 2027, against 国办发明电〔2026〕10号 (5 Nov 2026), which holidays 0.110 predates: build.py adds its swaps
+{
+  const offRun = (a, b) => { const out = []; for (let d = a; d <= b; d = L.addDays(d, 1)) out.push(d); return out; };
+  const breaks = [['Spring Festival', '2027-02-05', '2027-02-13'], ['Labor Day', '2027-05-01', '2027-05-05'], ['National Day', '2027-10-01', '2027-10-07']];
+  for (const [what, a, b] of breaks) {
+    const on = offRun(a, b).filter((d) => !natOn('CN', d) && !D.countries.CN[1].includes(L.weekday(d)));
+    eq(`China 2027, ${what}: every day ${a}..${b} is off`, on, []);
+  }
+  for (const d of ['2027-01-31', '2027-02-14', '2027-05-08', '2027-09-26', '2027-10-09'])
+    ok(`China works ${d} in 2027 (make-up day)`, L.on(D, idx, d).working.includes('CN') && L.on(D, idx, d).makeup.includes('CN'));
+  eq('China 2027 has exactly the five make-up days', D.work.CN.filter((d) => d.startsWith('2027')), ['2027-01-31', '2027-02-14', '2027-05-08', '2027-09-26', '2027-10-09']);
+  ok('China 2027: the day after Golden Week is a working Friday', !natOn('CN', '2027-10-08'));
+}
+ok('China is off on an ordinary Saturday',!L.on(D, idx, '2026-10-17').working.includes('CN'));
 ok('China is off on its National Day break, Sat 3 Oct', natOn('CN', '2026-10-03') && !L.on(D, idx, '2026-10-03').working.includes('CN'));
 ok('every make-up day is on that country\'s weekend and in range', Object.entries(D.work).every(([cc, ds]) => ds.every((d) => L.inRange(D, d) && D.countries[cc][1].includes(L.weekday(d)))));
 ok('Ukraine is kept, with nothing listed and a note', D.countries.UA && D.h.UA.length === 0 && L.NOTES.UA);
