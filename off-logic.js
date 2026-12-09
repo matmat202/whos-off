@@ -310,6 +310,23 @@ export function clearDay(data, idx, pins, s) {
   return null;
 }
 
+// The days ahead on which some of pins lose a working day: a nationwide holiday, or one in
+// the pin's own region, not on that country's weekend (a Saturday Christmas costs nobody a
+// call). From the day after s, at most n days, no further than `horizon` days. The per-pin
+// "next:" names one holiday each; this is the list that shows Boxing Day behind Christmas.
+// Each: { date, who: [{ cc, name, local? }] }, who in list order.
+export function offAhead(data, idx, pins, s, n = 5, horizon = 62) {
+  const { last } = range(data), out = [];
+  const end = addDays(s, horizon) < last ? addDays(s, horizon) : last;
+  for (let d = addDays(s, 1); d <= end && out.length < n; d = addDays(d, 1)) {
+    const here = new Set((idx.get(d) || []).map((r) => r.cc)), w = weekday(d);
+    const who = pins.filter((p) => here.has(pinCC(p))).map((p) => dayFor(data, idx, p, d))
+      .filter((x) => x.kind === 'holiday' && !data.countries[x.cc][1].includes(w));
+    if (who.length) out.push({ date: d, who: who.map(({ cc, name, local }) => ({ cc, name, ...(local ? { local: true } : {}) })) });
+  }
+  return out;
+}
+
 // --- calendar export (.ics, RFC 5545) ----------------------------------------------------
 // Every nationwide holiday of the listed countries, through all shipped years, as all-day
 // events a calendar app can subscribe to by import. Regional ones are left out — a country

@@ -687,5 +687,29 @@ ok('rows are sorted by date', Object.values(D.h).every((rows) => rows.every((r, 
   eq('aka: no region file has more or fewer events on a nationwide date than the country', doubled.slice(0, 5), []);
 }
 
+// Added 2026-12-09: offAhead, the days coming up that cost the list a working day.
+{
+  const a = (pins, s, n, hz) => L.offAhead(fake, fi, pins, s, n, hz).map((x) => [x.date, x.who.map((y) => y.cc + (y.local ? ':local' : '')).join(',')]);
+  eq('ahead: each day the list loses, in date order', a(['AA', 'CC'], '2026-04-30'), [['2026-05-01', 'AA'], ['2026-06-01', 'AA'], ['2026-07-01', 'CC']]);
+  eq('ahead: the day itself is not ahead', a(['AA'], '2026-05-01')[0], ['2026-06-01', 'AA']);
+  eq('ahead: a holiday on its own weekend costs nothing (Bravo, Friday 1 May)', a(['BB'], '2026-04-30'), []);
+  eq('ahead: another region\'s day is not lost, the pinned region\'s is', [a(['CC'], '2026-04-30')[0], a(['CC:N'], '2026-04-30')[0]], [['2026-07-01', 'CC'], ['2026-05-01', 'CC:local']]);
+  eq('ahead: the pinned region\'s day on a weekend costs nothing (South, Sat 2 May)', a(['CC:S'], '2026-04-30')[0], ['2026-05-01', 'CC:local']);
+  eq('ahead: several on one day, in list order', a(['CC:N', 'BB', 'AA'], '2026-04-30')[0], ['2026-05-01', 'CC:local,AA']);
+  eq('ahead: a holiday names itself', L.offAhead(fake, fi, ['AA'], '2026-04-30', 1), [{ date: '2026-05-01', who: [{ cc: 'AA', name: 'Labour Day · Saint Day' }] }]);
+  eq('ahead: at most n days', a(['AA', 'CC'], '2026-04-30', 2).length, 2);
+  eq('ahead: the horizon is inclusive, and binds', [a(['CC'], '2026-04-30', 5, 62).length, a(['CC'], '2026-04-30', 5, 61).length], [1, 0]);
+  const over = { ...fake, h: { ...fake.h, DD: [['2026-12-30', 'Late Day', null], ['2027-01-04', 'Beyond Day', null]] } };
+  eq('ahead: nothing past the data\'s last day', L.offAhead(over, L.index(over), ['DD'], '2026-12-20', 5, 400).map((x) => x.date), ['2026-12-30']);
+  eq('ahead: a list with nobody off is empty', a(['DD'], '2026-01-01'), []);
+}
+{
+  const D = JSON.parse(readFileSync(fileURLToPath(new URL('./data/holidays.json', import.meta.url)), 'utf8')), di = L.index(D);
+  const r = L.offAhead(D, di, ['US', 'GB', 'DE:BY'], '2026-12-09', 4).map((x) => [x.date, x.who.map((y) => y.cc).join(',')]);
+  // Germany's Boxing Day is Saturday 26 Dec; England observes it on Monday 28 Dec; Bavaria alone keeps Epiphany
+  eq('ahead, shipped: Christmas, Boxing Day observed, New Year, Epiphany in Bavaria', r,
+    [['2026-12-25', 'US,GB,DE'], ['2026-12-28', 'GB'], ['2027-01-01', 'US,GB,DE'], ['2027-01-06', 'DE']]);
+}
+
 console.log(`${fail ? 'FAIL' : 'ok'} off-logic: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

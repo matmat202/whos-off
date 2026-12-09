@@ -79,6 +79,7 @@ function drawMine() {
   $('minehead').textContent = `${S.shared ? 'Shared list' : 'Your countries'} · ${L.fmtDate(S.date)} · ${offN ? `${offN} of ${list.length} off` : 'all working'}`;
   drawMineActions();
   drawClear(list);
+  drawAhead(list);
   $('minelist').replaceChildren(...days.map((x, k) => {
     const li = h('li'), b = h('button'); b.type = 'button';
     const [cls, label] = STATUS[x.kind];
@@ -93,6 +94,25 @@ function drawMine() {
     if (L.NOTES[x.cc]) detail = L.NOTES[x.cc];
     b.append(h('span', 'nx', [detail, L.NOTES[x.cc] ? '' : nx].filter(Boolean).join(' · ')));
     b.addEventListener('click', () => { $('cq').value = L.countryName(D, x.cc); setState({ cc: x.cc, region: rName ? r : null }); $('cv').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    li.append(b);
+    return li;
+  }));
+}
+
+// Every day coming up that costs one of the list a working day, not just each one's next.
+function drawAhead(list) {
+  const ahead = L.offAhead(D, IDX, list, S.date);
+  $('aheadhead').textContent = S.date === TODAY ? 'Coming up' : `After ${L.fmtDate(S.date)}`;
+  $('aheadnone').hidden = ahead.length > 0;
+  $('aheadnone').textContent = ahead.length ? '' : `No working day lost in the next two months${list.length > 1 ? ' for any of them' : ''}.`;
+  $('ahead').replaceChildren(...ahead.map((x) => {
+    const li = h('li'), b = h('button'); b.type = 'button';
+    const gap = L.daysBetween(S.date, x.date), ns = [...new Set(x.who.map((y) => y.name))];
+    b.setAttribute('aria-label', `${L.fmtDate(x.date)}: ${x.who.map((y) => `${L.countryName(D, y.cc)}, ${y.name}`).join('; ')}`);
+    b.append(h('span', 'd', L.fmtDate(x.date)), h('span', 'w', x.who.map((y) => L.flag(y.cc)).join(' ')),
+      h('span', 'g', S.date === TODAY ? L.inWords(gap) : `+${gap} d`),
+      h('span', 'nm', `${L.regionsLabel(x.who.map((y) => L.countryName(D, y.cc)))} · ${ns.length === 1 ? ns[0] : ns.join(' / ')}`));
+    b.addEventListener('click', () => setState({ date: x.date }));
     li.append(b);
     return li;
   }));
