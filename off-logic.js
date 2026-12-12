@@ -238,6 +238,10 @@ export function decodeState(search, data, today) {
 export const shareQuery = (pins) => (pins.length ? '?p=' + pins.map((x) => encodeURIComponent(x).replace(/%3A/g, ':')).join(',') : '');
 // A shared list that is the same as yours (same codes, same order) is just yours.
 export const sharedDiffers = (shared, pins) => !!shared && shared.join() !== pins.join();
+// A link naming a country is a link to that country, but its card sits under the whole day
+// list: on a phone, 46px of it showed (2026-12-11). Such a link opens scrolled to the card.
+// A shared list keeps the top, since the list is what that link was sent for.
+export const landOnCountry = (st) => !!st.cc && !st.shared;
 
 // --- your countries: a short list pinned in localStorage --------------------------------
 // A pin is a country, or a country and the one region that is yours: 'US' or 'DE:BY'. Pins

@@ -370,6 +370,7 @@ fetch('data/holidays.json').then((r) => { if (!r.ok) throw new Error(r.status); 
   if (st.cc) $('cq').value = L.countryName(d, st.cc);
   if (!L.sharedDiffers(st.shared, PINS)) st.shared = null; // a link to your own list is just your list
   setState(st, false);
+  if (L.landOnCountry(st)) $('cv').scrollIntoView({ block: 'start' });
 }).catch((e) => {
   $('head').textContent = `Could not load the holidays (${e.message}). Reload to try again.`;
 });

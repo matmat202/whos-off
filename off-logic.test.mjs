@@ -110,6 +110,8 @@ eq('shared list: survives a date and a country being chosen',
 eq('shared list: round-trips', L.decodeState(L.encodeState({ date: '2026-05-01', cc: null, shared: ['BB', 'AA'] }, '2026-05-01'), fake, '2026-05-01').shared, ['BB', 'AA']);
 eq('shared list: the same as yours is yours; another order or set is not',
   [L.sharedDiffers(['AA', 'CC'], ['AA', 'CC']), L.sharedDiffers(['CC', 'AA'], ['AA', 'CC']), L.sharedDiffers(['AA'], []), L.sharedDiffers(null, ['AA'])], [false, true, true, false]);
+eq('a link opens on its country, unless it shares a list',
+  [{ cc: 'JP', shared: null }, { cc: null, shared: null }, { cc: 'JP', shared: ['AA'] }, { cc: null, shared: ['AA'] }].map(L.landOnCountry), [true, false, false, false]);
 eq('pins: JSON or comma list, unknown and duplicate codes dropped, order kept',
   [L.parsePins('["cc","AA","ZZ","CC"]', fake), L.parsePins('bb, aa', fake)], [['CC', 'AA'], ['BB', 'AA']]);
 eq('pins: junk in storage is no pins', [L.parsePins(null, fake), L.parsePins('{"a":1}', fake), L.parsePins('', fake)], [[], [], []]);
