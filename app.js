@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 let D = null, IDX = null, TODAY = L.localToday();
-const S = { date: TODAY, cc: null, year: null, showReg: false, shared: null, region: null, showPast: false };
+const S = { date: TODAY, cc: null, year: null, showReg: false, shared: null, region: null, showPast: false, openDay: false };
 let optIdx = -1, opts = [];
 // Your countries live in this browser only, like everything else here.
 const PINS_KEY = 'whos-off.pins';
@@ -20,6 +20,8 @@ function setState(patch, push = true) {
   const moved = 'cc' in patch || ('date' in patch && patch.date.slice(0, 4) !== S.date.slice(0, 4));
   if (moved && !('year' in patch)) patch = { ...patch, year: null };
   if ('cc' in patch && patch.cc !== S.cc) patch = { ...patch, showPast: false };
+  // a folded day list starts folded again on another day
+  if ('date' in patch && patch.date !== S.date && !('openDay' in patch)) patch = { ...patch, openDay: false };
   // a region belongs to its country; a pinned country opens in its pinned region
   if ('cc' in patch && patch.cc !== S.cc && !('region' in patch)) patch = { ...patch, region: patch.cc ? L.pinOf(L.findPin(PINS, patch.cc) || '')[1] : null };
   Object.assign(S, patch);
@@ -182,6 +184,16 @@ function countryButton(cc, holiday, regions) {
   return li;
 }
 
+// The row that opens a folded day list: "Show all 200 countries".
+function foldRow(more, total) {
+  if (!more) return [];
+  const li = h('li', 'fold'), b = h('button', 'more', `▾ Show all ${total} countries (${more} more)`);
+  b.type = 'button';
+  b.addEventListener('click', () => setState({ openDay: true }, false));
+  li.append(b);
+  return [li];
+}
+
 function names(list, max = 30) {
   const n = list.map((cc) => L.countryName(D, cc));
   return n.length <= max ? L.regionsLabel(n, max) : `${n.slice(0, max).join(', ')} and ${n.length - max} more`;
@@ -195,12 +207,13 @@ function drawDay() {
   $('head').textContent = '';
   $('head').append(`${when}${L.fmtDate(S.date, true)} `,
     h('small', null, n ? `· a public holiday in ${n} ${n === 1 ? 'country' : 'countries'}` : '· no nationwide public holiday anywhere'));
-  $('national').replaceChildren(...o.national.map((x) => countryButton(x.cc, x.name)));
+  const nf = L.foldList(o.national, S.openDay), rf = L.foldList(o.regional, S.openDay);
+  $('national').replaceChildren(...nf.shown.map((x) => countryButton(x.cc, x.name)), ...foldRow(nf.more, n));
   $('nonat').hidden = n > 0;
   $('nonat').textContent = o.regional.length ? 'No country is off nationwide — but some regions are:' : 'Nowhere is off, nationally or regionally. A good day for the call.';
   $('regwrap').hidden = !o.regional.length;
   $('reghead').textContent = `Regional only (${o.regional.length})`;
-  $('regional').replaceChildren(...o.regional.map((x) => countryButton(x.cc, x.name, x.subs)));
+  $('regional').replaceChildren(...rf.shown.map((x) => countryButton(x.cc, x.name, x.subs)), ...foldRow(rf.more, o.regional.length));
   const wn = $('wenote');
   wn.textContent = '';
   const wd = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][L.weekday(S.date)];

@@ -112,6 +112,12 @@ eq('shared list: the same as yours is yours; another order or set is not',
   [L.sharedDiffers(['AA', 'CC'], ['AA', 'CC']), L.sharedDiffers(['CC', 'AA'], ['AA', 'CC']), L.sharedDiffers(['AA'], []), L.sharedDiffers(null, ['AA'])], [false, true, true, false]);
 eq('a link opens on its country, unless it shares a list',
   [{ cc: 'JP', shared: null }, { cc: null, shared: null }, { cc: 'JP', shared: ['AA'] }, { cc: null, shared: ['AA'] }].map(L.landOnCountry), [true, false, false, false]);
+{
+  const xs = (n) => Array.from({ length: n }, (_, i) => i);
+  const f = (n, open) => { const r = L.foldList(xs(n), open); return [r.shown.length, r.more, r.shown[0], r.shown[r.shown.length - 1]]; };
+  eq('fold: a list of FOLD_AT shows whole, one more folds to FOLD_KEEP', [L.FOLD_AT, L.FOLD_KEEP, f(24, false), f(25, false)], [24, 12, [24, 0, 0, 23], [12, 13, 0, 11]]);
+  eq('fold: 200 rows fold to the first 12, opened show all 200, empty stays empty', [f(200, false), f(200, true), f(0, false)], [[12, 188, 0, 11], [200, 0, 0, 199], [0, 0, undefined, undefined]]);
+}
 eq('pins: JSON or comma list, unknown and duplicate codes dropped, order kept',
   [L.parsePins('["cc","AA","ZZ","CC"]', fake), L.parsePins('bb, aa', fake)], [['CC', 'AA'], ['BB', 'AA']]);
 eq('pins: junk in storage is no pins', [L.parsePins(null, fake), L.parsePins('{"a":1}', fake), L.parsePins('', fake)], [[], [], []]);

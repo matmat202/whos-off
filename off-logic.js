@@ -243,6 +243,12 @@ export const sharedDiffers = (shared, pins) => !!shared && shared.join() !== pin
 // A shared list keeps the top, since the list is what that link was sent for.
 export const landOnCountry = (st) => !!st.cc && !st.shared;
 
+// A day list folds when it is long: on 25 Dec, 200 rows put the country box 11,966px down
+// a phone (measured 2026-12-14). Up to FOLD_AT rows show whole; past it, the first FOLD_KEEP
+// show and one button says how many more. Opened, it shows every row.
+export const FOLD_AT = 24, FOLD_KEEP = 12;
+export const foldList = (list, open) => (open || list.length <= FOLD_AT ? { shown: list, more: 0 } : { shown: list.slice(0, FOLD_KEEP), more: list.length - FOLD_KEEP });
+
 // --- your countries: a short list pinned in localStorage --------------------------------
 // A pin is a country, or a country and the one region that is yours: 'US' or 'DE:BY'. Pins
 // stored before regions ('DE') read as they always did. One pin per country.
