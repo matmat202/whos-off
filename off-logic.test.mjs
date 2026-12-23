@@ -718,6 +718,36 @@ ok('rows are sorted by date', Object.values(D.h).every((rows) => rows.every((r, 
   eq('ahead, shipped: Christmas, Boxing Day observed, New Year, Epiphany in Bavaria', r,
     [['2026-12-25', 'US,GB,DE'], ['2026-12-28', 'GB'], ['2027-01-01', 'US,GB,DE'], ['2027-01-06', 'DE']]);
 }
+// Added 2026-12-16: offAhead's two DEFAULTS, `n = 5` and `horizon = 62`. app.js calls
+// offAhead(D, IDX, list, S.date) with four arguments, so both are what the page runs on,
+// and both survived mutation (5->6, 62->63) until now. The calls above do default them —
+// `a(pins, s)` passes undefined — but `fake` has only three qualifying days inside 62, so
+// neither bound is ever reached. The bound has to be in the DATA, not just in the call.
+{
+  // Eight nationwide days in a row and no weekend at all, so nothing is filtered out and
+  // the only thing that can cut the list short is `n`.
+  const eight = {
+    years: [2026], countries: { EE: ['Echo', []] }, sub: {}, work: {},
+    h: { EE: ['2026-01-02', '2026-01-03', '2026-01-04', '2026-01-05', '2026-01-06', '2026-01-07', '2026-01-08', '2026-01-09'].map((d) => [d, `Day ${d}`, null]) },
+  };
+  const ei = L.index(eight);
+  eq('ahead: five by default, with eight to choose from', L.offAhead(eight, ei, ['EE'], '2026-01-01').map((x) => x.date),
+    ['2026-01-02', '2026-01-03', '2026-01-04', '2026-01-05', '2026-01-06']);
+  eq('ahead: and n still overrides the default either way', [L.offAhead(eight, ei, ['EE'], '2026-01-01', 4).length, L.offAhead(eight, ei, ['EE'], '2026-01-01', 8).length], [4, 8]);
+
+  // 2026-03-04 is 62 days after 2026-01-01 and 2026-03-05 is 63. The horizon is inclusive,
+  // so the first is the last day the default reaches and the second is the first it does not.
+  const edge = {
+    years: [2026], countries: { EE: ['Echo', []] }, sub: {}, work: {},
+    h: { EE: [['2026-03-04', 'On the horizon', null], ['2026-03-05', 'Past it', null]] },
+  };
+  eq('ahead: the default horizon reaches day 62 and not day 63',
+    L.offAhead(edge, L.index(edge), ['EE'], '2026-01-01').map((x) => x.date), ['2026-03-04']);
+  eq('ahead: day 62 is not reached from a day later, and day 63 is from a day earlier',
+    [L.offAhead(edge, L.index(edge), ['EE'], '2026-01-02').map((x) => x.date),
+      L.offAhead(edge, L.index(edge), ['EE'], '2025-12-31').map((x) => x.date)],
+    [['2026-03-04', '2026-03-05'], []]);
+}
 
 console.log(`${fail ? 'FAIL' : 'ok'} off-logic: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
