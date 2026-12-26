@@ -9,6 +9,24 @@ let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; console.log(`FAIL ${name} ${extra}`); } };
 const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
 
+// Walk a date range WITHOUT letting the unit under test decide when to stop. Three driver
+// loops below used to advance with `L.addDays` and terminate on `d <= to`, so when a date
+// primitive is the thing mutated, the loop's own exit condition is the mutant: addDays that
+// steps backwards (fromISO's month off by one) never reaches `to` and the suite HANGS. It
+// had already printed 17 FAIL lines by then -- the detection was never the problem, the
+// report was: `bin/mutate` sees only a timeout and scores such a mutant UNSCORED, which
+// mutwatch counts as a FLOOR rather than a kill (7 of off-logic's 10 clock-hits, 2026-12-26).
+// The bound THROWS and never truncates: a silent `break` here would quietly shorten `days`
+// and weaken every check built on it. 50000 is ~137 years against the data's 2.
+const walk = (from, to, cap = 50000) => {
+  const out = [];
+  for (let d = from, g = 0; d <= to; d = L.addDays(d, 1)) {
+    if (++g > cap) throw new Error(`addDays is not advancing: ${from}..${to} still at ${d} after ${cap} steps`);
+    out.push(d);
+  }
+  return out;
+};
+
 // --- dates -----------------------------------------------------------------------------
 eq('weekday, Monday = 0', ['2026-10-26', '2026-10-31', '2026-11-01'].map(L.weekday), [0, 5, 6]);
 eq('add days across a month and a year', [L.addDays('2026-10-31', 1), L.addDays('2026-12-31', 1), L.addDays('2026-03-01', -1)],
@@ -173,8 +191,7 @@ eq('pins: toggle adds at the end and removes', [L.togglePin(['AA'], 'CC'), L.tog
   const ref = (data, cc, from) => {
     const c = data.countries[cc], wk = c[1], work = new Set(data.work[cc] || []);
     const hol = new Set(data.h[cc].filter((x) => !x[2]).map((x) => x[0]));
-    const days = [];
-    for (let d = `${data.years[0]}-01-01`; d <= `${data.years.at(-1)}-12-31`; d = L.addDays(d, 1)) days.push(d);
+    const days = walk(`${data.years[0]}-01-01`, `${data.years.at(-1)}-12-31`);
     const off = days.map((d) => !work.has(d) && (wk.includes(L.weekday(d)) || hol.has(d)));
     const out = [];
     for (let a = 1; a < days.length - 1; a++) for (let b = a; b < Math.min(days.length - 1, a + 40); b++) {
@@ -188,8 +205,7 @@ eq('pins: toggle adds at the end and removes', [L.togglePin(['AA'], 'CC'), L.tog
     }
     return out.filter((x) => x[1] >= from).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : (x[3] ? 1 : 0) - (y[3] ? 1 : 0)));
   };
-  const all = [];
-  for (let d = '2026-01-01'; d <= '2026-12-31'; d = L.addDays(d, 1)) all.push(d);
+  const all = walk('2026-01-01', '2026-12-31');
   const cal = (hol, work = [], wk = [5, 6], sub = []) => ({
     years: [2026], countries: { ZZ: ['Zulu', wk] }, sub: { ZZ: { N: 'North' } },
     h: { ZZ: [...hol.map((d) => [d, 'H', null]), ...sub.map((d) => [d, 'R', ['N']])].sort() }, work: { ZZ: work },
@@ -280,7 +296,7 @@ ok('a Sunday names Saudi Arabia and Iran as working', ['SA', 'IR'].every((c) => 
 ok('China works Sat 10 Oct and Sun 4 Jan 2026 (make-up days)', ['2026-10-10', '2026-01-04'].every((d) => L.on(D, idx, d).working.includes('CN') && L.on(D, idx, d).makeup.includes('CN')));
 // 2027, against 国办发明电〔2026〕10号 (5 Nov 2026), which holidays 0.110 predates: build.py adds its swaps
 {
-  const offRun = (a, b) => { const out = []; for (let d = a; d <= b; d = L.addDays(d, 1)) out.push(d); return out; };
+  const offRun = (a, b) => walk(a, b);
   const breaks = [['Spring Festival', '2027-02-05', '2027-02-13'], ['Labor Day', '2027-05-01', '2027-05-05'], ['National Day', '2027-10-01', '2027-10-07']];
   for (const [what, a, b] of breaks) {
     const on = offRun(a, b).filter((d) => !natOn('CN', d) && !D.countries.CN[1].includes(L.weekday(d)));
